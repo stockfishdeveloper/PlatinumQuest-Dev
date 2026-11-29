@@ -15192,3 +15192,48 @@ Stopped under the protocol's own stop rule; the planner stays the default. Two s
 hunt_world.py / script_forecast.py; KEPT by the operator 11-27. Operator 11-27: all other pilot code and the report folder DELETED;
 code, protocol and screen summaries archived in C:/Users/doug/pq_archive/group_rl_pilot_2026-11-25.zip (MANIFEST.txt). ml_agent/tools/__init__.py
 KEPT: YOLOX (c:/yolox, easy-install.pth, installed 11-19) ships its own tools package, which shadows ml_agent/tools without it.
+
+### 2026-11-27 HOP CRUISE built and screened in the full-round sim: small effect (+0.5 to +1.6 a round), NOT the predicted +6-10
+Operator 11-27 ~09:45: "proceed with this plan and iterate autonomously on it, stop if the results are clearly not going to
+give us a good result or if you wind up actually finding an improvement ... stop around 7pm".
+Code (nav/marble_dynamics/search.py only, everything default OFF, uncommitted): HopProposal (jump held + full stick along the
+route or straight at the gem while the gem is far; after hop_until replies the fast controller, no jump, so the forecast ends
+rolling), settings HOP_CRUISE / HOP_MIN_LEG_U 25 / HOP_END_U 10 / HOP_MIN_SPEED 9 / HOP_PLANS 'd32:21+r32:21+d16:17.5' /
+HOP_SETTLE_TOP 17, HOP_RATE + apply_hop_rate (on a leg with no forecast pickup a hop plan with a braking backup is chosen when
+its route progress per forecast second beats the cheapest plan's by HOP_RATE_MARGIN_U_S 1), TRAVEL_NO_PENALTY_U (0 = off).
+Sim screens (tools/sim_bench/full_round.py, openings spawn1_explore_candidate 5150321 + spawn1_confirm_candidate 90412877, ten
+maps, spawn seeds as listed; base = current code 136.1 (seeds 1-2) / 138.8 (seeds 3-4); session scratchpad hop/s1..s5,
+run_arms.sh, summary.py, permap.py, legs.py):
+| arm | pairs | delta a round | note |
+| s1 hop v1 (8 plans: route/direct x 32/16 replies x 17.5/21 u/s, leg >= 25) | 40 | +2.3 +- 2.9 | one Vortex round 17 falls / -82: the 8 per-reply forecasts ran tight searches past the budget -> A2 fallback at speed |
+| s2 hop2 (3 plans, speed >= 9, leg >= 25) | 40 | +2.2 +- 2.5 | Vortex collapse gone |
+| s2+s3 hop2 leg >= 18 | 80 | +1.6 +- 1.6 | seeds 1-2 +4.3, seeds 3-4 -1.2; Vortex -10.8, TreasureBox +6.6, Concentric +8.2 |
+| s3 hop2 leg >= 12 | 40 | -2.0 +- 3.0 | Cube -24 |
+| s4 rate18 (HOP_RATE, leg >= 18) | 80 | +0.5 +- 1.7 | travel legs 0-6 percent shorter (Cube 6.42 -> 6.13 s, Duplex 9.50 -> 8.90 s, Bowl / Fractured equal); mean speed 8.33 -> 8.39 |
+| s4 rate25 (HOP_RATE, leg >= 25) | 73 | +1.1 +- 2.2 | |
+Findings (bed = scratchpad hop/bed.py: a production round, hop variants forecast from the same state at travel searches):
+- Hop forecasts do reach 17-21 u/s, but on TreasureBox / Duplex most hit something within 3 s: the walking route turns every
+  5-10 u and the air control (5 u/s2) turns a 17 u/s marble on a ~58 u radius. Valid 20-50 percent, ~1 side impact a plan, end
+  speed 6-9 u/s. Heading fans (+-20/40 deg around the waypoint or the velocity) are worse than the route aim.
+- Where the route ahead is straight the hop wins: ~30-38 percent of travel states at >= 9 u/s, ~10 u more progress in 3 s;
+  over all travel that is a ~9 percent pace bound, i.e. about +3 a round at best.
+- 60 percent of TreasureBox travel searches happen below 9 u/s. Per travel leg (native spawn1 rounds vs human demos, s in the
+  speed bands <4 / 4-8 / 8-11 / 11-14 / 14-17 / 17+): planner 0.61 2.14 2.37 1.68 1.06 0.52 (8.3 s), human 0.5 1.3 1.0 1.0 0.9 1.9
+  (6.5 s). The human accelerates for 3 s to ~17 u/s (speed by second of the leg 6.5 12.7 17.5 17.7), the planner plateaus at
+  11-12 (4.9 9.5 12.6 11.1 11.2), below its own TRAVEL_TOP 16. The human is above 14 u/s only 19 percent of the round
+  (planner 10), 74 percent of that distance on straights > 30 u; powerup uses a travel leg 0.4-1.3 (planner 0.3-0.5).
+- Cost bias on travel: a no-pickup plan is scored by route distance at ITS OWN forecast end; a landing extension (40 more
+  replies) is free and a ballistic projection pays 8 u/s while the marble travels 12+, so plans that end in the air out-score
+  faster plans of the common 48-reply length (hop plans with 9-10 u more progress were cheaper in 6 of 24 TreasureBox states).
+  HOP_RATE corrects it for the hop plans only; a general common-time comparison is untested (the 10-22 time price tied).
+- Every candidate on a trip carries the cluster prices (side impact 10 u, level drop 16 u; 471 of 511 valid hop plans).
+Conclusion: the hop family works mechanically but is worth about +1 a round in the sim; no native campaign was run (20 pairs
+resolve +-2.5). s5 (running at this writing): TRAVEL_NO_PENALTY_U 25 alone and with rate18, 80 pairs each.
+s4 final (80 pairs each): rate18 +0.5 +- 1.7, rate25 +0.3 +- 2.0. s5 final (80 pairs each, spawn seeds 1-4): nopen25
+(TRAVEL_NO_PENALTY_U 25 alone) -1.0 +- 1.9 (Vortex -19.8, falls 0.76 -> 1.04, speed equal); nopen25rate18 (waiver + HOP_CRUISE +
+HOP_MIN_LEG_U 18 + HOP_RATE) +1.6 +- 1.6 (spawn seeds +9.2 / -2.0 / -1.7 / +1.1; at 27 pairs it read +4.7, at 66 +3.3: every
+arm of the day started high and settled near zero). Travel legs in that arm: Cube 6.42 -> 6.23 s, Duplex 9.50 -> 8.91 s,
+Fractured 10.27 -> 9.50 s, Cragmire 11.22 -> 10.85 s, Bowl / Concentric equal. Six arms, none above +1.6 +- 1.6: NO PROMOTION,
+no native campaign. Lesson for estimates: the human's 17-18 u/s is the peak stretch of a leg (19 percent of the round above
+14 u/s), not a cruise the planner could hold on its routes; size a pace idea from seconds per leg by speed band.
+s6 replication of nopen25rate18 on fresh spawn seeds 5-6 (fresh base): 40 pairs, 136.6 vs 135.4, delta +1.18 +- 1.96. NOTHING RUNNING after 19:00. 2026-11-28 operator: "roll back the changes and get it out of the git working tree": search.py restored, identical to HEAD (hash checked); diff + screen tools in C:/Users/doug/pq_archive/hop_cruise_2026-11-27.patch and hop_cruise_2026-11-27_tools.
