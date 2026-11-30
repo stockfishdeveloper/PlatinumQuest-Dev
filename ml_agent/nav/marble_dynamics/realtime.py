@@ -286,7 +286,6 @@ class World:
         RE.STALL_STILL_S = 1.5 if getattr(a, 'stall_still', False) else RE.STALL_STILL_S
         if getattr(a, 'no_stall_still', False):
             RE.STALL_STILL_S = 0.
-        RE.BUDGET_KEEP = bool(getattr(a, 'budget_keep', False) or RE.BUDGET_KEEP)
         S.DIRECT_LEAD = bool(getattr(a, 'direct_lead', False) or S.DIRECT_LEAD)
         RE.HOLD_RESEARCH = bool(getattr(a, 'hold_research', False) or RE.HOLD_RESEARCH) and not getattr(a, 'no_hold_research', False)
         RE.ORDER_ROUTE_COPY = bool(getattr(a, 'order_route_copy', False) or RE.ORDER_ROUTE_COPY)

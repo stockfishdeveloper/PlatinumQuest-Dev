@@ -15237,3 +15237,96 @@ Fractured 10.27 -> 9.50 s, Cragmire 11.22 -> 10.85 s, Bowl / Concentric equal. S
 no native campaign. Lesson for estimates: the human's 17-18 u/s is the peak stretch of a leg (19 percent of the round above
 14 u/s), not a cruise the planner could hold on its routes; size a pace idea from seconds per leg by speed band.
 s6 replication of nopen25rate18 on fresh spawn seeds 5-6 (fresh base): 40 pairs, 136.6 vs 135.4, delta +1.18 +- 1.96. NOTHING RUNNING after 19:00. 2026-11-28 operator: "roll back the changes and get it out of the git working tree": search.py restored, identical to HEAD (hash checked); diff + screen tools in C:/Users/doug/pq_archive/hop_cruise_2026-11-27.patch and hop_cruise_2026-11-27_tools.
+
+### 2026-11-28/29 night: FALLS + RESCUES avenue (operator: "find another promising avenue" -> "iterate on this idea all night autonomously")
+Accounting, 120 base full-round sim rounds (hop/s4 + s6 base arms, spawn seeds 1-6): legs 6+ s over the map's typical time for
+their distance cost 20.7 s a round (Cragmire 53, Vortex 48, Concentric 22, Cube 19, Fractured 18, KOTM 0). Round-level fit
+(R2 0.70): 10.3 s per fall + 18.2 s per rescue + 5.3 s; within-map -5.8 points per fall, -8.0 per rescue; about -10 points a
+round in total (0.89 falls, 0.34 rescues a round). TreasureBox planner vs human: the MEDIAN in-spawn leg is equal (0.70 s).
+Ten worst rounds traced: every fall leg followed an A2 fallback streak after a search overrun (two fell twice for the same gem:
+far respawn, 15 s back, same approach); the rest were stuck until the harness's 8 s rescue (far teleport, 10-20 s back).
+Recordings (scratchpad idea2/stuckdiag.py, stuckrep.py, raised.py, whystuck.py, stageprobe.py; every decision's position, target,
+label, crossing phase, Blast meter): 11 of 12 rescues had the target ABOVE the marble (+1.7 to +10.8 u). Three mechanisms:
+(a) Cragmire pit: the marble drops into the pit for a pit gem; the pit floor (component 19) has NO exit in the route map
+    (goal field inf, no climb edge, no crossing chain): stage() returns the gem itself, every plan pushes into a 10 u wall
+    0.4 u ahead (0.2 u of progress in 3 s), safe hold parks, the rescue is the exit. RoutePlanner.distance still reads 31.8 u
+    there because the lookup snaps to a finite node 7 u above in the same cell (terrain.ROUTE_LEVEL_TOL_U 0 since 10-25).
+(b) TreasureBox box-top gem (+7.3 u): a wall-blast climb fired at 0.38 of the meter topped out 1.2 u short, the meter went to 0
+    (25 s to refill), three rescues and 35 s for one gem; further fires at 0.27-0.54 fell 1.6-3.1 u short elsewhere.
+(c) Blast spending: 11-19 fires a round at LEVEL targets (meter 0.2-0.4 each), so the meter is rarely full when a raised gem
+    comes; the price is meter x 10 u (a full meter = 1 s) against a 25 s refill.
+Sim screens (80 pairs an arm, spawn seeds 1-4 against the s4 base; existing switches via --set / --pflag, new code only as
+frozen scratch modules via full_round --module, the repo untouched while batches run; runner scratchpad hop/run_arms2.sh):
+| s7 bk (reliability_eval.BUDGET_KEEP) | 78 pairs | +1.1 +- 1.6 | falls 0.78 -> 0.40, fallback decisions 46 -> 20, but rescues 0.36 -> 0.46 (TreasureBox 0.4 -> 1.0, Cragmire 1.4 -> 1.9); Cube falls unchanged (overrun right after a pickup: no plan to keep) |
+| s7 bkhw (BUDGET_KEEP + HOLD_WIDE) | 80 | identical to bk in every number | HOLD_WIDE never has a hold to take on these overruns: dropped |
+| s8 rlt (terrain.ROUTE_LEVEL_TOL_U 1.5) | 78 | +1.15 +- 1.5 | rescues 0.36 -> 0.21 (Cragmire 1.4 -> 0.9, Sprawl 0.4 -> 0, Concentric 0.6 -> 0), falls 0.78 -> 0.92 (Vortex 2.8 -> 4.5): the mirror image of bk |
+| s8 m1 (new rule, frozen scratch module: a Blast plan toward a target >= 2.5 u up and within 15 u must collect it or top out at its height) | 24 | 0 | inert: 22 of 24 rounds identical to base; arm stopped at 02:30 |
+Where the overruns escape (scratchpad idea2/whyoverrun.py, Cube explore seed 4): all 33 reach the controller from
+_search -> choose_resource -> check_budget AFTER the gem searches completed with nothing useful (BUDGET_SAFE_HOLD is False, so
+the nothing-found fall-backs raise); at the Cube edge gem all 78 candidates end in free fall 0.3 s after a pickup at 7.4 u/s,
+no braking plan is offered when nothing is valid (stop_N only follows failed backups; --pickup-stop is not in production).
+s9 (running 02:35 -> ~06:50, 80 pairs each, in this order): bkrlt (BUDGET_KEEP + ROUTE_LEVEL_TOL_U 1.5), fprlt (bkrlt +
+BUDGET_SAFE_HOLD + --pickup-stop), fprlthr (fprlt + HOLD_RESEARCH), bv40 (--blast-value-u 40).
+| s9 bkrlt (BUDGET_KEEP + ROUTE_LEVEL_TOL_U 1.5) | 77 | +5.0 +- 1.4 | falls 0.78 -> 0.35, rescues 0.36 -> 0.39, fallback decisions 46 -> 21, stalled 24.0 -> 20.4 s; spawn seeds +6.5 / +5.3 / +2.2 / +6.4; 45 rounds better, 23 worse, 9 equal; Cube +11.9, TreasureBox +8.7, Concentric +8.0, Sprawl +7.5, Fractured +6.9, Vortex +4.2, Duplex +3.5, Cragmire +2.7, KOTM -1.0, Bowl -2.9. The two switches alone were +0.9 and +1.15: each removes the other's side effect (keep-plan stops the fallback falls, own-floor lookups stop the pushing-at-a-wall stalls that keep-plan prolonged) |
+03:50: s9's later arms stopped to run the FRESH-SEED CONFIRMATION first (hop/s10: bkrlt on spawn seeds 5-8, fresh base on 7-8, seeds
+5-6 base from s6; scratchpad hop/confirm.sh); refinement arms on top of bkrlt (+ HOLD_RESEARCH; + BUDGET_SAFE_HOLD + --pickup-stop)
+are chained behind it. No native campaign without the operator's word (it needs a small flag for ROUTE_LEVEL_TOL_U and
+nav.terrain in parallel_search.GLOBAL_MODULES so the forecast workers see it).
+| s9 bkrlt final | 80 | +4.58 +- 1.41 | (screen, spawn seeds 1-4) |
+| s10 CONFIRMATION of bkrlt, fresh spawn seeds 5-8, fresh base | 80 | +1.24 +- 1.24 | seeds +4.7 / +1.6 / -1.85 / +0.5; falls 0.97 -> 0.38, fallback decisions 59 -> 24, rescues 0.36 -> 0.36, stalled 23.5 -> 23.4 s; 36 better, 24 worse, 20 equal; Vortex +12.0, Cragmire +7.1, Fractured +3.6, Sprawl +3.1, KOTM 0, Concentric -0.5, Bowl / Duplex -0.8, Cube -2.5, TreasureBox -9.0 (rescues 0 -> 0.5) |
+POOLED 160 pairs (8 spawn seeds x 2 openings x 10 maps): +2.91 +- 0.94 a round. The screen half is inflated by selection (the
+best of eight arms); the confirmation half is the unbiased one. Mechanism on fresh seeds is as large as on the screen seeds
+(falls -61 percent); by the round-level fit (-5.8 points a fall) that is worth +3.4. Honest size: about +2 to +3 a round.
+05:20: refinements on top of bkrlt running (hop/s9 arms bkrlthr = + HOLD_RESEARCH, fprlt = + BUDGET_SAFE_HOLD + --pickup-stop;
+spawn seeds 1-4 against the bkrlt arm). Unapplied native test-flag patch and the night's tools:
+C:/Users/doug/pq_archive/falls_rescues_2026-11-29 (native_flag_patch.py adds --route-level-tol in reliability_eval,
+parallel_search.build_engine and realtime; candidate flags --budget-keep --route-level-tol=1.5). Repo untouched all night.
+| on top of bkrlt: + HOLD_RESEARCH | 40 | +0.35 +- 0.33 | inert (35 of 40 rounds identical: holds are ~1 a round once the plan is kept); stopped |
+| on top of bkrlt: + BUDGET_SAFE_HOLD + --pickup-stop | 39 | -5.3 +- 1.8 | falls 0.21 -> 0.72 (Vortex -25, Fractured -8, Cube -8): the last-resort stops and the hold after a nothing-found overrun put the marble back in the fallback driver's hands; stopped, NOT to be combined |
+Harness note: a batch job plays its spawn seeds one after another in ONE process and planner state carries over (TreasureBox
+confirm seed 8 alone 192, as the second round of a job 197). Deterministic, and both arms of a pair run the same sequence, so
+pairs stay valid; a round replayed alone matches its batch twin only for the first seed of a job.
+| on top of bkrlt: + Blast price 40 u (--blast-value-u 40) | 77 | -2.9 +- 1.3 | Blast fires 10.9 -> 9.1 a round; TreasureBox -13.6, Cube -10.5: the cheap Blast earns its keep, the "Blast is spent too freely" reading is refuted in this form |
+STATE 07:25: best configuration = reliability_eval.BUDGET_KEEP True + nav.terrain.ROUTE_LEVEL_TOL_U 1.5 (both existing switches),
++2.9 +- 0.9 a round over 160 sim pairs. Second fresh-seed confirmation running (hop/s12, spawn seeds 9-12, fresh base, ~09:30).
+Nothing baked, nothing committed, repo code untouched (this log only). Open for the operator: bake the two defaults (with
+matched control flags) and/or one native campaign via the unapplied patch in C:/Users/doug/pq_archive/falls_rescues_2026-11-29.
+Not solved: rescues (0.36 a round, unchanged: Cragmire pit without an exit, TreasureBox box-top gem), Cube edge-gem falls (1.6).
+| s12 SECOND CONFIRMATION of bkrlt, fresh spawn seeds 9-12, fresh base | 80 | +3.02 +- 1.32 | falls 0.96 -> 0.31, rescues 0.35 -> 0.30, fallback decisions 56 -> 17; Vortex +19.9, Fractured +6.4, Duplex +4.8, Cragmire -4.4, TreasureBox -1.1 |
+FINAL 09:28: the two fresh-seed confirmations together, 160 pairs: +2.13 +- 0.91 a round (79 rounds better, 46 worse, 35 equal;
+falls 0.97 -> 0.35). All 240 pairs (screen included): +2.95 +- 0.77. Per map on the 160 fresh-seed pairs: Vortex +15.9,
+Fractured +5.0, Duplex +2.0, Sprawl +2.0, Cragmire +1.4, Bowl +0.4, Concentric +0.4, KOTM +0.2, Cube -0.9, TreasureBox -5.1.
+NOTHING RUNNING after 09:28. Nothing baked or committed; operator decides (bake the two defaults / native campaign).
+BAKED 2026-11-29 10:30 (operator: "make the new stuff the defaults ... don't just add a switch"): reliability_eval.BUDGET_KEEP = True
+and nav.terrain.ROUTE_LEVEL_TOL_U = 1.5 are the production defaults. The flag --budget-keep is removed (parser line and the two
+wiring lines in reliability_eval main and realtime.py); no new flag. --no-route-map still sets the lookup tolerance back to 0 with
+the climb edges off (its old meaning). Check 10:47: 8 sim rounds on the plain defaults (Vortex, Cragmire, TreasureBox, Fractured;
+both pools; spawn seed 9) equal the s12 candidate rounds pick for pick. The native test-flag patch in
+C:/Users/doug/pq_archive/falls_rescues_2026-11-29 is obsolete. Not committed. No native campaign has run on the new defaults.
+Best real scores: no new best (last night was sim only; the real campaigns since the 11-01 CSV, spawn1 and edge_pops1, top out at
+or below every recorded best), sheet unchanged.
+
+### 2026-11-29 14:30 (system clock) NATIVE CAMPAIGN keeptol1: the baked defaults vs the last commit, +9.35 +- 4.83 over 20 real pairs
+Operator 12:2x: "do the campaign and see if the gain holds up". tools/run_flag_native.py --label keeptol1 --seeds 640917253 271845309
+--always-confirm --workers-per-game 6 --baseline-root C:/Users/doug/pq_base_20261129 --require-global
+nav.marble_dynamics.reliability_eval.BUDGET_KEEP=true. Baseline = a git worktree at HEAD 07d725355 (old behaviour: BUDGET_KEEP False,
+ROUTE_LEVEL_TOL_U 0), built like pq_preport: ten ml_agent data folders are JUNCTIONS to the main repo (collision_maps configs datasets
+demos dynamics_reports logs models physics situations terrain_maps), the game folder is real + a robocopy of the untracked game
+files. NEVER rm -r that checkout: remove the junctions with rmdir first. Candidate = the working tree (the two defaults baked).
+Source audit: the two trees differ only in reliability_eval.py, realtime.py, terrain.py once line endings are ignored (the worktree
+checks out CRLF, the main tree is LF, so 158 file hashes differ). 12:33 -> 14:30 (1 h 57 min), every layout / initial motion / GO
+audit passed, 20 valid pairs.
+RESULT (keeptol1_combined_comparison.json): base 132.35, candidate 141.70, delta +9.35, paired se 4.83 (sd 21.6), approx 95 pct
+interval -0.1 .. +18.8; 12 better, 7 worse, 1 equal; median pair +6; without the largest pair +5.7, without the two largest +3.2.
+Seed 640917253: +13.2 (se 8.1); seed 271845309: +5.5.
+Per pair (base/cand): KOTM 149/161 152/156, Sprawl 123/201 180/174, Bowl 140/154 109/113, Cube 137/147 140/137, Duplex 133/147
+137/137, Cragmire 126/125 94/145, Fractured 118/134 117/105, Vortex 93/107 110/109, TreasureBox 181/177 177/185, Concentric
+109/88 122/132.
+Mechanism in the real game: falls 0.90 -> 0.45 a round, legal stuck rescues 0.55 -> 0.30, fallback (A2) decisions 58 -> 25. The two
+big pairs are stuck episodes of the old code (Sprawl seed 1: 4 rescues, ~95 s without a point; Cragmire seed 2: 2 falls + 2
+rescues). Concentric seed 1 (-21: no fall, 1 rescue, slower collection after ~100 s) did not repeat on seed 2 (+10).
+READING: same sign and same mechanism as the sim (+2.1 +- 0.9 over 160 fresh-seed pairs); the size is not resolved by 20 pairs
+(the interval touches zero and two pairs carry half of the mean). The defaults stay baked.
+New real best: Bowl 154 (0 falls, candidate arm, seed 640917253; was 150): ml_agent/docs/BEST_REAL_SCORES_2026-11-29.csv written,
+canonical Google Sheet updated and read back (update_best_scores_sheet.py). Fractured 134 tied the best. Nothing running after
+14:30. Not committed.

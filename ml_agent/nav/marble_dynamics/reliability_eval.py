@@ -60,7 +60,9 @@ RESEARCH_PROGRESS_PLANS=True  # 2026-10-16 v47 (operator: "it drives until it hi
                           # replaces it, otherwise the kept plan stays. Before, a 'get closer' plan was reused without searching
                           # for as long as it stayed valid (v45 Treasure s1 decisions ~620-663: 2 s of an A2 hop approach into the
                           # wall while a fresh search would have found a jump + Blast pickup 1.4 s out).
-BUDGET_KEEP=False         # 2026-10-27 (under test, --budget-keep): a search that runs out of its wall-time budget falls back to the
+BUDGET_KEEP=True          # ON 2026-11-29 (operator; with terrain.ROUTE_LEVEL_TOL_U 1.5: +2.1 +- 0.9 points a round on 160 fresh-seed sim
+                          # pairs, falls 0.97 -> 0.35 a round; alone +0.9 +- 1.6). 2026-10-27: a search that runs out of its wall-time
+                          # budget falls back to the
                           # remainder of the plan running at the start of the decision (forecast again, same gates) instead of the
                           # A2 actor, without the search cooldown (40 native rounds at .172 s: 34 of 37 falls ended an A2 streak
                           # that a budget overrun started; Vortex 56 overruns and 3.75 falls a round, Cube 36 / 2.5, Duplex 23 / 1.5)
@@ -1998,7 +2000,6 @@ def main():
     p.add_argument('--stall-ground',action='store_true',help='2026-10-29 (under test, default off): the stall rule counts route progress only on the ground (STALL_GROUND_MS 50)')
     p.add_argument('--hold-wide',action='store_true',help='2026-10-29 (under test, default off): after a search overrun the best gate-checked plan is taken even when the actor is safe, if it collects or makes route progress (HOLD_WIDE)')
     p.add_argument('--hold-research',action='store_true',help='2026-10-28 (under test, default off): a safe hold is searched again every decision and any useful plan replaces it; an overrun keeps the hold (HOLD_RESEARCH)')
-    p.add_argument('--budget-keep',action='store_true',help='2026-10-27 (under test, default off): a search that runs out of its wall-time budget keeps the running plan remainder (checked again) instead of the A2 actor (BUDGET_KEEP)')
     p.add_argument('--keep-plan',action='store_true',help='Planner (under test): after a pickup, the running plan remainder replaces the A2 fallback while searches find nothing useful')
     p.add_argument('--open-top',action='store_true',help='Planner (v36, under test): top target speed 13.5 u/s far from drops (11 within 4 u, linear to 8 u)')
     p.add_argument('--no-through-gem',action='store_true',help='Planner: pre-v22 scoring (a pickup plan is scored by its end distance from the collected gem) and no through proposals')
@@ -2203,7 +2204,6 @@ def main():
         global DETOUR_BY_TIME;DETOUR_BY_TIME=bool(getattr(a,'detour_by_time',False) or DETOUR_BY_TIME)
         global STALL_STILL_S;STALL_STILL_S=1.5 if getattr(a,'stall_still',False) else STALL_STILL_S
         if getattr(a,'no_stall_still',False):STALL_STILL_S=0.
-        global BUDGET_KEEP;BUDGET_KEEP=bool(getattr(a,'budget_keep',False) or BUDGET_KEEP)
         _search_cp.DIRECT_LEAD=bool(getattr(a,'direct_lead',False) or _search_cp.DIRECT_LEAD)
         global HOLD_RESEARCH;HOLD_RESEARCH=bool(getattr(a,'hold_research',False) or HOLD_RESEARCH) and not getattr(a,'no_hold_research',False)
         global ORDER_ROUTE_COPY;ORDER_ROUTE_COPY=bool(getattr(a,'order_route_copy',False) or ORDER_ROUTE_COPY)

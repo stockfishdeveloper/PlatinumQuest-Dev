@@ -96,8 +96,9 @@ JUMP_GAP = 4.0        # (superseded 2026-09-23, HANDOFF 28.27) the old 8-directi
 JUMP_HEADINGS = 16    # headings searched from every edge cell (the observation's 16 ray headings)
 JUMP_DROP = 6.0       # landing may be this far below the take-off cell ...
 JUMP_RISE = 1.5       # ... or this far above
-ROUTE_LEVEL_TOL_U = 0.0   # (OFF 2026-10-25 21:40, operator: sim +7 points alone but -22 points on top of the climb edges, Concentric +25 %;
-                          # 1.5 = on) 2026-10-25: route lookups (dist_at, routing.path_waypoint's start) take the cell's level nearest the marble when
+ROUTE_LEVEL_TOL_U = 1.5   # ON 2026-11-29 (operator; with reliability_eval.BUDGET_KEEP: +2.1 +- 0.9 points a round on 160 fresh-seed sim
+                          # pairs; alone +1.15 +- 1.5, rescues 0.36 -> 0.21 a round. Was OFF 2026-10-25 21:40 .. 11-29: sim +7 points
+                          # alone but -22 on top of the climb edges then, Concentric +25 %; 0 = off) 2026-10-25: route lookups (dist_at, routing.path_waypoint's start) take the cell's level nearest the marble when
                           # it is within this (as level_at did), else a neighbouring cell's floor the marble stands on (_route_node); level_at
                           # alone took the nearest level of the cell however far (2-4 % of ground decisions on 9 of the 10 maps, Cragmire 10 %,
                           # sat on a level 1.5-16 u off: at a wall's foot the cell may hold only the wall top). 0 = before.
