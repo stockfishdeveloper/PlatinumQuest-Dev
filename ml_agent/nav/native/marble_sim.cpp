@@ -802,6 +802,9 @@ DLL void ms_terrain_set_edge(void* th, const float* edge) {   // ABI 7: terrain.
 DLL void ms_terrain_set_route_tol(void* th, double tol, double ntol, double radius) {   // ABI 11: terrain.ROUTE_LEVEL_TOL_U, ROUTE_NEIGHBOR_TOL_U, ROUTE_RADIUS_U
     Terrain* t = (Terrain*)th; t->route_tol = tol; t->route_ntol = ntol; t->route_radius = radius;
 }
+DLL void ms_terrain_set_room(void* th, double room_near, double room_far, double travel_open) {   // 2026-11-30: search.ROOM_NEAR_U, ROOM_FAR_U, TRAVEL_OPEN (never called = off)
+    Terrain* t = (Terrain*)th; t->room_near = room_near; t->room_far = room_far; t->travel_open = travel_open;
+}
 DLL void ms_terrain_seed_point(void* th, const double* p, int clear) {
     Terrain* t = (Terrain*)th; V3 c = load(p); t->point_cache[std::string((const char*)&c, sizeof(V3))] = clear != 0;
 }

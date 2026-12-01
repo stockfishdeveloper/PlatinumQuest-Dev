@@ -865,6 +865,7 @@ class ContinuousController:
             self.nav=FastNavigator(engine.mesh,args.fast_checkpoint,terrain=terrain,base_checkpoint=checkpoint,cache_dir=getattr(args,'cache_dir',None))
         else:self.nav=FrozenNavigator(terrain,checkpoint)
         self.route=RoutePlanner(args.geometry_terrain if kind in ('physics_plan','physics_plan_reference','geometry_navigator','fast_navigator') and args.geometry_route else terrain)
+        import nav.marble_dynamics.search as _room_search;_room_search.ROOM_TERRAIN=self.route.terrain   # 2026-11-30 room rule: the grid for terminal_support callers without a route
         self.memory=PlanMemory();self.fields={};self.current=None;self.resource=None;self.order_commit=None
         self.chain_order=None
         self.task_goal=None

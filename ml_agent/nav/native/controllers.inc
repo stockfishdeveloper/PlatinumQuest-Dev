@@ -45,6 +45,7 @@ struct Terrain {
     std::vector<float> edge;   // walk grid distance to the nearest drop (terrain.edge_dist, KW x H x W); empty = none (ABI 7)
     double route_tol = 0;      // terrain.ROUTE_LEVEL_TOL_U for dist_at / path_waypoint (route_node); 0 = level_at only (ABI 11) ...
     double route_ntol = 0, route_radius = 0;   // ... terrain.ROUTE_NEIGHBOR_TOL_U and ROUTE_RADIUS_U (a neighbour's floor under the marble)
+    double room_near = 0, room_far = 0, travel_open = 0;   // 2026-11-30 search.ROOM_NEAR_U / ROOM_FAR_U / TRAVEL_OPEN (ms_terrain_set_room; 0 = off)
 };
 inline float wz(const Terrain& t, int k, int j, int i) { return t.walk_z[((size_t)k * t.H + j) * t.W + i]; }
 inline float fz(const float* field, const Terrain& t, int k, int j, int i) { return field[((size_t)k * t.H + j) * t.W + i]; }
@@ -436,10 +437,24 @@ bool open_top_at(const Terrain& t, const Consts& C, V3 p, double radius, double&
     top = base + (C.open_top - base) * pymin(1., (d - C.open_near) / (C.open_far - C.open_near));
     return true;
 }
-// search.leg_top: the travel ramp on a long leg, else search.open_top
+// search.room_share (2026-11-30): the open-floor share at the marble (0 = a drop within room_near / off / no floor)
+double room_share(const Terrain& t, V3 p, double radius) {
+    if (t.room_far == 0 || t.edge.empty()) return 0.;
+    int j, i; cell_of(t, p.x, p.y, false, false, j, i);
+    int k = level_at(t, j, i, true, p.z - radius);
+    if (k < 0) return 0.;
+    const double d = (double)t.edge[((size_t)k * t.H + j) * t.W + i];
+    return pymin(1., pymax(0., (d - t.room_near) / (t.room_far - t.room_near)));
+}
+// search.leg_top: the travel ramp on a long leg (its top rises to travel_open on open floor), else search.open_top
 bool leg_top(const Terrain& t, const Consts& C, V3 p, double radius, double distance, double& top) {
     if (C.travel_top != 0 && distance > C.travel_near) {
-        top = C.cap + (C.travel_top - C.cap) * pymin(1., (distance - C.travel_near) / (C.travel_far - C.travel_near));
+        double tt = C.travel_top;
+        if (t.room_far != 0 && t.travel_open != 0) {
+            const double share = room_share(t, p, radius);
+            if (share > 0.) tt = C.travel_top + (t.travel_open - C.travel_top) * share;
+        }
+        top = C.cap + (tt - C.cap) * pymin(1., (distance - C.travel_near) / (C.travel_far - C.travel_near));
         return true;
     }
     return open_top_at(t, C, p, radius, top);

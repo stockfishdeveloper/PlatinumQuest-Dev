@@ -15330,3 +15330,102 @@ READING: same sign and same mechanism as the sim (+2.1 +- 0.9 over 160 fresh-see
 New real best: Bowl 154 (0 falls, candidate arm, seed 640917253; was 150): ml_agent/docs/BEST_REAL_SCORES_2026-11-29.csv written,
 canonical Google Sheet updated and read back (update_best_scores_sheet.py). Fractured 134 tied the best. Nothing running after
 14:30. Not committed.
+
+### 2026-11-30 BOWL SPEED / "ROOM RULE" (in progress; nothing baked)
+
+Operator (after watching Bowl at 1x): the marble plays timid on Bowl, slows down to touch the ground every couple of seconds;
+fix it, and the fix must be general for all maps (no one-map solution).
+
+Human reference: the operator played one Bowl round, demos/demo_20261130_092159 (301 s, 153 points, 0 falls). Planner production
+(HEAD 80e214493) on Bowl in the sim: 132.3 mean over 16 rounds (hop/s10 + hop/s12 conf). Style (scratchpad bowl/style.py):
+mean horizontal speed 17.8 vs 11.0 u/s, time above 20 u/s 32 % vs 2 %, above 30 u/s 15 % vs ~0, airborne share equal (49 vs 47 %).
+The gap is carried speed, not air time.
+
+Cause (code): gem_demo.Proposal tracks a target speed and pushes the stick backward above it: cap 11, search.TRAVEL_TOP 16 on
+long legs, search.FAST_TOPS (16, 20); search.terminal_support rejects any plan whose last four states are faster than 18 u/s
+(horizon 3.07 s); search.PICKUP_MIN_SPEED 6 / FAST_MIN_SPEED 9 slow the marble for every gem.
+
+Sim wave bowl/w1 (Bowl, 16 pairs vs production, same seeds):
+  tt30  (TRAVEL_TOP 30)                                         +6.6 +- 1.3
+  bold1 (tt30 + FAST_TOPS (20, 30) + settle limit 40)           +10.8 +- 1.6
+  bold2 (bold1 + FAST_MIN_SPEED 14 + PICKUP_MIN_SPEED 10)       +12.9 +- 1.5  (145.2)
+  bold3 (bold2 + TARGET_SPEED_CAP 16)                           +13.0 +- 1.5  (cap adds nothing; dropped)
+Sim wave bowl/w2 (the nine other maps, 36 pairs, seeds 5 6):
+  bold1  +1.6 +- 2.2  (Duplex +8.2, Fractured +8.2, Concentric +6.8, KOTM +4.2: 15 of 16 rounds better; Sprawl -7.5,
+                       TreasureBox -3.5, Cube -2.8, 4 pairs each = noise level)
+  bold2  -5.5 +- 2.4  (Cragmire -17, Sprawl -15, Vortex -13, Cube -8.5; falls 0.50 -> 0.97)
+So "do not slow for gems" is good only with room behind the gem. Terrain measurement (terrain.edge_dist at the picked gems):
+Bowl 82 % of gems have >= 16 u to the nearest drop / wall; every other map 0-2 % (medians 1-5 u).
+
+General rule under test ("room rule"): speed allowed at a spot = sqrt(2 * ROOM_DECEL * (edge_dist - 2 u)), applied to the
+pickup minimum speed and the fast-family minimum (room at the gem), the settled-ending limit (room at the plan's end) and an
+extra fast-family top (room at the marble); production values are the floors. Test copy: scratchpad bowl/frozen/search_room.py
+(built by bowl/make_room.py from search.py). Repo edit so far: nav/native/forecast.py q[50] takes a per-plan fast floor when the
+plan carries one (neutral without the rule). Wave bowl/w3 running: Bowl room7 / room20, nine maps tt30 / room7.
+
+2026-11-30 14:00 room rule results (sim, pairs vs production on the same seeds; all arms TRAVEL_TOP 30 not gated):
+  Bowl:        room7 (one ROOM_DECEL 7)                    +12.3 +- 3.3 ( 8 pairs, seeds 5-8)
+               room20 (one ROOM_DECEL 20)                  +15.8 +- 2.8 ( 8 pairs, seeds 5-8; top round 162)
+               roomS (gem side 7, ceilings 20)             +9.4 +- 1.5 (16 pairs, 15 better, 0 worse)
+  nine maps:   tt30 only                                   +0.7 +- 2.7 (36 pairs, seeds 5 6; Cube one 8-fall round 135 -> 70)
+               room7                                       +1.9 +- 1.8 (36 pairs, seeds 5 6)
+               roomS                                       +0.0 +- 1.7 (36 pairs, fresh seeds 9 10)
+               room20                                      -4.0 +- 2.9 (36 pairs, fresh seeds 9 10; Sprawl -12.5, Vortex -13.8)
+Reading: the gem-side rule must stay at the planner's own stopping law (decel 7): looser costs the edge maps what bold2 cost
+them. With decel 7 at the gem the nine maps are level with production and Bowl gains 9 to 12 points a round. No Bowl round of
+any room arm fell. Wave bowl/w5 running: room7 on fresh seeds (nine maps 9 10, Bowl 9-12) and two Bowl top-end probes
+(hi60: TRAVEL_TOP 60 / SETTLE_OPEN 70 / FAST_TOP_OPEN 60; nomin: PICKUP_MIN_OPEN 14 / FAST_MIN_OPEN 20). Nothing baked.
+
+2026-11-30 15:20 ROOM RULE BAKED as defaults (operator 14:00: "do your current wave, then do the 2 hour real game campaign"); not committed.
+Final sim screen before the bake (pairs vs production, same seeds):
+  room7 (ROOM_DECEL 7, TRAVEL_TOP 30)                             Bowl +11.0 +- 2.2 (16)   nine maps +1.6 +- 1.7 (36 fresh) / +1.9 +- 1.8 (36)
+  roomS (ceilings 20, gem 7, TRAVEL_TOP 30)                       Bowl  +9.4 +- 1.5 (16)   nine maps +0.0 +- 1.7 (36 fresh)
+  hi60  (roomS + TRAVEL_TOP 60, SETTLE_OPEN 70, FAST_TOP_OPEN 60) Bowl +18.5 +- 3.8 ( 8, mean 150.6, no falls)   nine maps +0.4 +- 2.0 (36 fresh)
+  nomin (roomS + PICKUP_MIN_OPEN 14, FAST_MIN_OPEN 20)            Bowl +10.3 +- 2.4 ( 8)   (no gain over roomS; not used)
+Baked = hi60: search.py TRAVEL_TOP 60, ROOM_DECEL 20, ROOM_GEM_DECEL 7, ROOM_MARGIN_U 2, PICKUP_MIN_OPEN 10, FAST_MIN_OPEN 14,
+SETTLE_OPEN 70, FAST_TOP_OPEN 60, room_speed(), SequenceProposal.min_speed / fast_min from the gem's room, terminal_support(mesh,
+tail, terrain) limit from the plan end's room, fast_open / direct_fast_open proposals; reliability_eval.py sets search.ROOM_TERRAIN
+where the controller builds its route; nav/native/forecast.py q[50] per-plan fast floor. No C++ change, same DLL as the baseline.
+Baked tree = the tested frozen copy pick for pick (Bowl + Sprawl 45 s sim rounds identical). Known per-map signal in the sim:
+Vortex is 5 to 15 points lower in most arms with the travel top raised (falls), Duplex 8 to 11 higher.
+
+NATIVE CAMPAIGN roomrule (15:21 start, hard stop 17:19; baseline = checkout C:/Users/doug/pq_base_20261129 at 80e214493,
+candidate = main tree; 2 games, 6 workers a game, .172 s allowance). Bowl, six real pairs (roomrule_bowlA/B/C, seeds 730185264
+918273645 564738291 182736455 837465920 619283745): base/candidate 100/124, 116/130, 146/152, 130/148, 153/163, 140/158 =
++15.0 +- 2.6, 6 of 6 better, no falls in either arm. NEW REAL BEST Bowl 163 (0 falls, roomrule_bowlC explore candidate, seed
+837465920; was 154): docs/BEST_REAL_SCORES_2026-11-30.csv + Google Sheet updated and read back. Nine other maps: roomrule_nine
+(seed 356281947) running until the stop.
+
+2026-11-30 16:58 NATIVE CAMPAIGN roomrule COMPLETE (15:21 - 16:58, inside the operator's 2 hour limit). Candidate = hi60 as baked.
+  Bowl (6 pairs):        base 130.8, candidate 145.8, +15.0 +- 2.6, 6 better / 0 worse, no falls. New real best 163.
+  nine other maps (9 pairs, roomrule_nine explore, seed 356281947): base 145.4, candidate 139.0, -6.4 +- 5.0, 2 better / 4 worse /
+    3 equal, falls 0.11 -> 0.56 a round: KOTM 160/156, Sprawl 214/183 (candidate: one stuck rescue; the baseline 214 is a NEW REAL
+    BEST for Sprawl, was 213, CSV + sheet updated), Cube 147/147, Duplex 154/154, Fractured 118/109, Cragmire 130/130,
+    Vortex 107/77 (candidate 3 falls, 2 rescues, 98 fallback decisions; baseline 0 / 1 / 15), TreasureBox 174/189, Concentric 105/106.
+Reading: the Bowl gain is real (+15 in the game, +18.5 in the sim). The nine other maps are NOT shown level in the game: the sim
+said +0.4 +- 2.0, the game says -6.4 +- 5.0 on 9 pairs, with Vortex losing in both (falls with the travel top raised). The
+travel top is the only part of hi60 that is not tied to the terrain. Next step: tie it to the room as well (compiled controller,
+leg_top) and let the whole rule engage only on open floor, so the nine edge maps play as before. hi60 stays in the working tree,
+NOT committed; the committed code (80e214493) is still the validated production for the nine other maps.
+
+2026-11-30 17:10 OPEN-FLOOR RULE v2 in the working tree (replaces hi60; not committed). Room along the marble's own path (sim
+traces, terrain.edge_dist): Bowl 80 % of the time 16 u or more, 87 % 12 u or more; Vortex / Sprawl / Duplex 0 % at 16 u, 1 % at 12 u.
+v2: search.room_share = 0 with a drop within ROOM_NEAR_U (12), 1 from ROOM_FAR_U (24), linear between; with that share the pickup
+minimum 6 -> PICKUP_MIN_OPEN 10 and fast minimum 9 -> FAST_MIN_OPEN 14 (at the gem), the settled-ending limit 18 -> SETTLE_OPEN 70
+(plan end), one more fast top 20 -> FAST_TOP_OPEN 60 and the travel top TRAVEL_TOP 16 -> TRAVEL_OPEN 60 (at the marble).
+TRAVEL_TOP is back at 16. Compiled: controllers.inc room_share + leg_top, Terrain room_near / room_far / travel_open set by the new
+export ms_terrain_set_room (marble_sim.cpp; marble_sim.py calls it when the DLL has it). ABI number unchanged: an older checkout
+never calls the setter and gets the old behaviour. DLL rebuilt 17:03 (the previous one kept as marble_sim.dll.bak_20261130 in
+%TEMP%/pq_checks/marble_sim). Checks: baseline checkout with the new DLL = main tree with ROOM_FAR_U 0, pick for pick (Bowl, Vortex,
+Sprawl 45 s); PQ_VERIFY_PORT 0 mismatches; rule on: Vortex identical to production, Sprawl differs (1 % of its path has 12 u of room).
+Wave bowl/w7 running: Bowl and the nine maps with (12, 24) and (16, 28).
+
+2026-11-30 18:40 OPEN-FLOOR RULE v2, sim wave bowl/w7 complete (pairs vs production, same seeds):
+  (16, 28)  Bowl +13.9 +- 1.5 (16 pairs, 16 better, no falls)   nine maps -0.2 +- 1.0 (36 pairs; 25 rounds identical to production pick
+            for pick: KOTM, Concentric, Cragmire, Duplex, Sprawl, Vortex every round; Fractured +7.8, Cube -2.0, TreasureBox -7.8)
+  (12, 24)  Bowl +12.4 +- 1.6 (16 pairs, 16 better, no falls)   nine maps +0.9 +- 1.0 (36 pairs; 19 identical)
+Default in the working tree = (16, 28): search.ROOM_NEAR_U 16, ROOM_FAR_U 28 (checked: the default tree = the tested --set arm,
+pick for pick). Bowl speed profile with v2: mean 14.2 u/s, 6 % of the time above 30 u/s (production 11.0 and ~0; operator 17.8
+and 15 %). NOT committed; no real-game round of v2 yet (the 17:00 campaign was the first version). Nothing running.
+Working-tree files: nav/marble_dynamics/search.py, reliability_eval.py, nav/native/forecast.py, controllers.inc, marble_sim.cpp,
+marble_sim.py, this log; DLL in %TEMP%/pq_checks/marble_sim rebuilt 17:03 (older checkouts unaffected).

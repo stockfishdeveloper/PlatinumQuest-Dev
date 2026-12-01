@@ -501,7 +501,7 @@ def seq_array(spec):
     # ABI 10: fast families were previously silently serialized as ordinary plans.
     from nav.marble_dynamics.search import FAST_MIN_SPEED
     q[49] = float(spec.fast or 0.)
-    q[50] = float(FAST_MIN_SPEED)
+    q[50] = float(getattr(spec, 'fast_min', None) or FAST_MIN_SPEED)   # per-plan floor when the plan carries one
     df = getattr(spec, 'direct_from', None)   # ABI 12: stored + 1 (0 = never)
     q[51] = 0. if df is None else float(int(df) + 1)
     import nav.marble_dynamics.search as S   # ABI 13

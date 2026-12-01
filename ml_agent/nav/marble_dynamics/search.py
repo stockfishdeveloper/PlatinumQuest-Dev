@@ -84,6 +84,38 @@ LAND_SHORT=False         # 2026-10-26 (under test): additional aimed launches la
 LAND_SHORT_SHARES=(.4,1.)
 LAUNCH_COMPLETE=True     # ON 2026-10-27 (native 40 pairs, 4 of 4 seeds positive: +2.7 / +3.7 (other agent), +6.9 / +3.3 (launch3), about +4 a round; one live 1x seed -2.9; control --no-launch-completion): extend rejected
                          # launch forecasts with their own feedback policy through landing/roll-in
+SETTLE_MAX_SPEED=18.     # u/s: a plan's last four states must be slower than this to count as settled
+ROOM_NEAR_U=16.          # ON 2026-11-30 (operator: the marble plays timid on Bowl; one rule for all maps). Open-floor rule: the share
+ROOM_FAR_U=28.           # of open floor at a spot = 0 with a drop (terrain.edge_dist) within ROOM_NEAR_U, 1 from ROOM_FAR_U on, linear
+                         # between (ROOM_FAR_U 0 = off). With that share the pickup / fast-family minimum speed (at the gem), the
+                         # settled-ending limit (at the plan's end), one more fast-family top and the travel top (at the marble) rise
+                         # from their old values to the *_OPEN values. Along its own path the marble has 16 u or more of room 80 % of
+                         # the time on Bowl and never on Vortex / Sprawl / Duplex, which therefore play as before.
+                         # Sim (16, 28): Bowl +14.1 +- 1.6 (15 pairs, 15 better); the nine other maps -0.2 +- 1.0 (36 pairs, 25
+                         # rounds identical to production pick for pick). (12, 24): Bowl +13.1 +- 1.5.
+                         # 17:00 native: the first version (travel top 60 everywhere) Bowl +15.0 +- 2.6 (record 163) but the nine other
+                         # maps -6.4 +- 5.0 (Vortex 3 falls): docs/HANDOFF_NAV_TRAINING_LOG.md 2026-11-30
+PICKUP_MIN_OPEN=10.      # open-floor values: pickup minimum speed and fast-family minimum (gem's room),
+FAST_MIN_OPEN=14.        # settled-ending speed (the plan end's room), extra fast-family top and travel top (the marble's room)
+SETTLE_OPEN=70.
+FAST_TOP_OPEN=60.
+TRAVEL_OPEN=60.
+ROOM_TERRAIN=None        # the walk grid last seen by assess (callers of terminal_support without a terrain)
+
+
+def room_share(terrain,position,below=0.):
+    """Open-floor share at 'position' (0 = a drop within ROOM_NEAR_U / rule off / no floor / no grid; 1 = ROOM_FAR_U or more of room)."""
+    if not ROOM_FAR_U or terrain is None:return 0.
+    edge=getattr(terrain,'edge_dist',None)
+    if edge is None:return 0.
+    try:
+        j,i=terrain.cell_of(float(position[0]),float(position[1]));k=terrain.level_at(j,i,float(position[2])-below)
+        if k<0:return 0.
+        d=float(edge[k,j,i])
+    except Exception:return 0.
+    return min(1.,max(0.,(d-ROOM_NEAR_U)/(ROOM_FAR_U-ROOM_NEAR_U)))
+
+
 FAST_SUPPORTED=False     # supported fast motion is judged by its checked continuation, not the 18 u/s settling threshold
 LAND_SHORT_ARRIVE=11.    # from their ground speed down to this (u/s) at LAND_SHORT_DECEL u/s^2 and roll in (Sprawl human demo: landed
 LAND_SHORT_DECEL=7.      # ~22 u short at ~29 u/s, first gem at 8 u/s; the aimed launches landing ON the gem overshot and rolled off)
@@ -194,7 +226,7 @@ def corner_speed(route,position,gem,through):
     return max(1.5,_gem_demo.TARGET_SPEED_CAP*(1+c)/2)
 
 
-TRAVEL_TOP=16.            # (--travel-top sets it at launch) 2026-10-24: 16 with the cluster cap left at 11 (sim: trips -3 percent, episodes -2.3 percent, falls 5 -> 2); 13.5 before; 10-22 step C (16 with cap 13.5) tied in game. 2026-10-17 v56 (operator: "traversing between spawns faster"): top target speed on long legs (0 = off).
+TRAVEL_TOP=16.            # (2026-11-30: rises to TRAVEL_OPEN on open floor, search.room_share.) (--travel-top sets it at launch) 2026-10-24: 16 with the cluster cap left at 11 (sim: trips -3 percent, episodes -2.3 percent, falls 5 -> 2); 13.5 before; 10-22 step C (16 with cap 13.5) tied in game. 2026-10-17 v56 (operator: "traversing between spawns faster"): top target speed on long legs (0 = off).
 TRAVEL_NEAR_U=12.         # The top ramps from TARGET_SPEED_CAP at this distance to the target gem (route length, or straight for
 TRAVEL_FAR_U=20.          # direct proposals) up to TRAVEL_TOP at this one; closer, the cluster cap and the stopping law hold.
 
@@ -206,8 +238,11 @@ ARRIVAL_FAR_U=20.         # the end of a long trip; clusters keep PICKUP_MIN_SPE
 def leg_top(terrain,state,distance):
     """Proposal top for a leg 'distance' from its gem: the travel ramp, else search.open_top (None = TARGET_SPEED_CAP)."""
     if TRAVEL_TOP and distance>TRAVEL_NEAR_U:
-        cap=_gem_demo.TARGET_SPEED_CAP
-        return cap+(TRAVEL_TOP-cap)*min(1.,(distance-TRAVEL_NEAR_U)/(TRAVEL_FAR_U-TRAVEL_NEAR_U))
+        cap=_gem_demo.TARGET_SPEED_CAP;top=TRAVEL_TOP
+        if ROOM_FAR_U and TRAVEL_OPEN:
+            share=room_share(terrain,state['position'],float(state.get('radius',.19)))
+            if share>0.:top=TRAVEL_TOP+(TRAVEL_OPEN-TRAVEL_TOP)*share
+        return cap+(top-cap)*min(1.,(distance-TRAVEL_NEAR_U)/(TRAVEL_FAR_U-TRAVEL_NEAR_U))
     return open_top(terrain,state)
 
 
@@ -255,6 +290,12 @@ class SequenceProposal:
         self.through=through;self.next_route=copy.copy(through[0]) if through is not None else None
         self.passed=False;self.previous=None
         self.min_speed=None   # v62: pickup minimum speed for this plan (None = PICKUP_MIN_SPEED)
+        self.fast_min=None    # room rule: fast-family minimum speed for this plan (None = FAST_MIN_SPEED)
+        if ROOM_FAR_U:
+            _share=room_share(getattr(route,'terrain',None),self.gem)
+            if _share>0.:
+                self.min_speed=PICKUP_MIN_SPEED+(PICKUP_MIN_OPEN-PICKUP_MIN_SPEED)*_share
+                self.fast_min=FAST_MIN_SPEED+(FAST_MIN_OPEN-FAST_MIN_SPEED)*_share
         self.box=None         # THROUGH_BOX: the gem's pickup box [lo xyz, hi xyz] (None = the THROUGH_SWITCH_U centre test)
         self.fast=fast        # fast family: top target speed; never brakes below the speed carried toward the aim point
         self.ride=False       # 2026-10-24 RideProposal only (the compiled controller runs plain SequenceProposals, where it is False)
@@ -328,7 +369,7 @@ class SequenceProposal:
             p=np.asarray(state['position'],dtype=float);v=np.asarray(state['velocity'],dtype=float)
             d=np.asarray(goal[:2],dtype=float)-p[:2];n=float(np.linalg.norm(d))
             along=float(v[:2]@d)/n if n>1e-6 else 0.
-            min_speed=max(FAST_MIN_SPEED,min(along,float(self.fast)))
+            min_speed=max(FAST_MIN_SPEED if getattr(self,'fast_min',None) is None else self.fast_min,min(along,float(self.fast)))
         proposal=Proposal(goal,self.offset if index<self.turn_after else 0.,
                           jump_at=self.jump-index,use_at=self.use-index,
                           brake=self.brake_after is not None and index>=self.brake_after,
@@ -545,7 +586,7 @@ def interleave_specs(specs):
     return result
 
 
-def terminal_support(mesh,tail):
+def terminal_support(mesh,tail,terrain=None):
     """Measure settled motion relative to the contacted surface, including slopes.
 
     World vertical velocity is nonzero during ordinary downhill rolling. Keep
@@ -560,7 +601,10 @@ def terminal_support(mesh,tail):
         n=np.asarray(hit['normal']);n=n/np.linalg.norm(n)
         speeds.append(abs(float(np.asarray(state['velocity'])@n)))
     supported=len(tail)>=4
-    stable=supported and all(s<2. for s in speeds) and all(np.linalg.norm(s['velocity'])<18. for s in tail)
+    limit=SETTLE_MAX_SPEED
+    if ROOM_FAR_U and tail:
+        end=tail[-1];limit+=(SETTLE_OPEN-limit)*room_share(terrain if terrain is not None else ROOM_TERRAIN,end['position'],float(end.get('radius',.19)))
+    stable=supported and all(s<2. for s in speeds) and all(np.linalg.norm(s['velocity'])<limit for s in tail)
     return supported,stable,max(speeds,default=None)
 
 
@@ -676,7 +720,9 @@ def assess(engine,route,dynamics,gem,rollout,label,target_item=None,routed=True,
                 if penalty_why is None:penalty_why={}
                 penalty_why['turn_rad']=round(turn,2)
     tail=states[-4:]
-    supported,stable,normal_speed=terminal_support(engine.mesh,tail)
+    global ROOM_TERRAIN
+    if ROOM_FAR_U and getattr(route,'terrain',None) is not None:ROOM_TERRAIN=route.terrain
+    supported,stable,normal_speed=terminal_support(engine.mesh,tail,getattr(route,'terrain',None))
     if FAST_SUPPORTED and supported and normal_speed is not None and normal_speed<2.:
         # Only floor-supported motion qualifies; check_backups still evaluates the physical braking continuation.
         stable=True
@@ -976,6 +1022,11 @@ def search(engine,route,dynamics,raw,gem,navigator,horizon=40,warm=None,brake_re
         fast=top if FAST_PROPOSALS else None
         specs+=[('fast_'+str(int(top)),SequenceProposal(route,gem,steps,fast=fast)),
                 ('direct_fast_'+str(int(top)),SequenceProposal(route,gem,steps,direct=True,fast=fast))]
+    if ROOM_FAR_U and FAST_TOPS and FAST_PROPOSALS:
+        # open-floor rule: with open floor around the marble, one more fast pair with the top the room allows
+        _st=dynamics['native']['state'];_rs=max(FAST_TOPS)+(FAST_TOP_OPEN-max(FAST_TOPS))*room_share(route.terrain,_st['position'],float(_st.get('radius',.19)))
+        if _rs>=max(FAST_TOPS)+2.:
+            specs+=[('fast_open',SequenceProposal(route,gem,steps,fast=_rs)),('direct_fast_open',SequenceProposal(route,gem,steps,direct=True,fast=_rs))]
     travel=TRAVEL_SKIP_SLOW and reach>TRAVEL_MODE_FROM_U
     if not travel:
         for scale in (.4,.7):specs.append(('throttle_'+str(scale),SequenceProposal(route,gem,steps,scale=scale)))

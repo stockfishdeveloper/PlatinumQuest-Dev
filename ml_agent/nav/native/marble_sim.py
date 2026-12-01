@@ -56,6 +56,8 @@ class NativeSim:
         L.ms_terrain_seed_point.argtypes = [_P, _P, I]
         L.ms_terrain_set_edge.restype = None; L.ms_terrain_set_edge.argtypes = [_P, _P]
         L.ms_terrain_set_route_tol.restype = None; L.ms_terrain_set_route_tol.argtypes = [_P, D, D, D]
+        if hasattr(L, 'ms_terrain_set_room'):   # 2026-11-30 (an older DLL has none: the travel top then stays as it was)
+            L.ms_terrain_set_room.restype = None; L.ms_terrain_set_room.argtypes = [_P, D, D, D]
         L.ms_terrain_seed_segment.argtypes = [_P, _P, I]
         L.ms_cell_of.argtypes = [_P, D, D, I, _P]
         L.ms_level_at.restype = I; L.ms_level_at.argtypes = [_P, I, I, I, D]
@@ -157,6 +159,9 @@ class NativeSim:
             self.lib.ms_terrain_set_edge(handle, _ptr(arr('edge', edge, np.float32)))
         import nav.terrain as _T   # route lookups on the marble's own floor (terrain.ROUTE_LEVEL_TOL_U; read now, so a --set applies)
         self.lib.ms_terrain_set_route_tol(handle, float(_T.ROUTE_LEVEL_TOL_U), float(_T.ROUTE_NEIGHBOR_TOL_U), float(_T.ROUTE_RADIUS_U))
+        if hasattr(self.lib, 'ms_terrain_set_room'):   # open-floor rule: the travel top rises with the room at the marble (read now, so a --set applies)
+            import nav.marble_dynamics.search as _S
+            self.lib.ms_terrain_set_room(handle, float(_S.ROOM_NEAR_U), float(_S.ROOM_FAR_U), float(_S.TRAVEL_OPEN))
         # the clearance results Python already holds (persistent caches): the same predicate, seeded as they are
         original = getattr(clearance, 'original', clearance)
         buf = np.zeros(7)
