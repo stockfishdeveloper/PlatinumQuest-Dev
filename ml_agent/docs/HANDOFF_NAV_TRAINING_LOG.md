@@ -15429,3 +15429,58 @@ pick for pick). Bowl speed profile with v2: mean 14.2 u/s, 6 % of the time above
 and 15 %). NOT committed; no real-game round of v2 yet (the 17:00 campaign was the first version). Nothing running.
 Working-tree files: nav/marble_dynamics/search.py, reliability_eval.py, nav/native/forecast.py, controllers.inc, marble_sim.cpp,
 marble_sim.py, this log; DLL in %TEMP%/pq_checks/marble_sim rebuilt 17:03 (older checkouts unaffected).
+
+### 2026-11-30 23:25 - 2026-12-01 07:30 night: real-game check of the open-floor rule v2, then the search for the next points idea
+Operator 23:20: "try the real game check, then ... work on finding the next idea for increasing average points and then start
+iterating on that all night to see if it works. if the first idea isn't good, try another one." v2 was committed by the operator
+as 07c93fcbb before this.
+
+REAL-GAME CHECK v2real (run_flag_native.py, candidate HEAD 07c93fcbb vs checkout 80e214493, 6 workers a game, 23:25-01:31):
+* Bowl, 4 pairs (seeds 730185264, 918273645, 837465920, 619283745) base/cand 102/120, 114/120, 143/169, 140/138:
+  +12.0 +- 6.2, 3 better / 1 worse, no falls. 169 = new real Bowl best (sheet + docs/BEST_REAL_SCORES_2026-12-01.csv).
+* Nine other maps, 18 pairs (seeds 356281947, 748392015): 138.2 -> 141.7 = +3.44 +- 3.36, 13 better / 5 worse, falls 0.44 -> 0.28.
+  Cube +17.5, Vortex +7, Sprawl +6.5, KOTM +3, Fractured +2, Duplex +0.5, TreasureBox -1.5, Concentric -2, Cragmire -2
+  (Cragmire 139/104 then 81/112). The first version's loss on the other maps (-6.4 +- 5.0) is gone.
+Evidence dynamics_reports/overnight_20261026/v2real_bowlA|bowlC|nine_*.
+
+PC RESTART 02:29:07 by Windows Update (System log 1074, MoUsoCoreWorker; the update pause of ml_agent/no_auto_restart.ps1 ran out
+on 2026-11-12). Sim wave 1 died at 34 of 70 jobs; resumed 06:26 from the job list (finished jobs keep their .done markers).
+
+ACCOUNTING (session scratchpad night/*.py; real-game journals roomrule_nine / keeptol1 / v2real, human demos, traced sim rounds):
+* Trips between gem groups: the human is at 17 u/s after 2 s and 20 u/s after 3 s, the planner at 10.6 / 11.8; above the 15 u/s
+  roll cap that is air acceleration (the closed hop-cruise avenue). Time below 8 u/s is the same for human and planner on
+  TreasureBox (72 s a round each) and 12 s apart on Duplex.
+* Falls, real game, 52 rounds: 0.31 a round, every one after a streak of the A2 fallback driver; 80 percent of streaks of 12+
+  decisions end in a fall. Recordings (diag2.py): 97 percent of the budget overruns come from _search -> choose_resource right
+  after pick() searched every gem and found nothing useful. Candidate dump (whydump.py, Cube confirm seed 5, 10.5 s): after a
+  gem on the island's rim all 34 plans for every gem of the next group end in the void and no stop plan is offered
+  (check_backups adds stop_N only behind useful plans).
+* Opportunistic powerup detours to an item more than 6 u below both the marble and its gem (74 real rounds): 0.88 a round
+  (Cragmire 4.9, Bowl 2.8), 13.1 s to the next gem against 6.5 s for the other detours, 22 percent end in a respawn.
+* Blast: 14 fires a round in the real game; fires at a raised gem within 12 u succeed 81 percent, the 0.44 a round that fall
+  short leave the meter empty under the gem until the 8 s rescue. Duplex recording: the Blast spent as a travel boost 3 s before
+  a 2 u pad climb, then 9.5 s of hopping under the gem.
+* In-group collection: TreasureBox path per gem 5.00 u against the human's 3.97 at the same speed (path / greedy tour 1.90 vs
+  1.58); Sprawl 1.69, Fractured 1.79, Cragmire 1.68.
+
+SIM SCREENS (full_round, seeds 5 6, both pools, baseline bowl/w7 open16 = HEAD; new rules only as frozen module copies under the
+scratchpad night/frozen, loaded with --module, the repo untouched; summary night/pairs2.py):
+| arm | rule | pairs | points | mechanism |
+| safefb | --safe-fallback (brake when the free roll leaves the floor within 1 s) | 27 | -2.1 +- 1.7 | falls 0.56 -> 0.44: dropped |
+| nodrop6 | DETOUR_MAX_DROP_U 6 in pick() (frozen reliability_eval_d1.py): no opportunistic detour to an item > 6 u below both the marble and its gem | 46 (incl. seeds 7 8 on Sprawl / Cragmire / Vortex confirm) | +0.8 +- 1.4, 24 rounds identical | Cragmire +6.5 (6), Vortex +8.0 (6), Bowl +1.5 (4), Sprawl -5.8 (6), TreasureBox -5.8 (4) |
+| breach | BLAST_REACH_RISE_U 1.5 (frozen search_b2.py): a Blast at a raised gem within 12 u must gain half the rise | 10 | +0.2 +- 0.3, 7 identical | almost never triggers: stopped |
+| settle | EDGE_GEM_SETTLE_U 1.5 (search_b2.py): come-to-rest plans for gems next to a drop | 12 | +2.3 +- 6.3 | the plans are chosen in 1 round of 12: stopped |
+| stopnone | STOP_WHEN_NONE (frozen search_b3.py): a search with no gate-valid candidate also forecasts stop_0, and the hold takes it | 24 (six maps) | -0.5 +- 2.8 | falls 0.79 -> 0.17, fallback decisions 34 -> 9, stalled seconds 26.7 -> 29.8; Cube +9.5, Cragmire -9.0 |
+Follow-up running at 07:28: stophr = STOP_WHEN_NONE + reliability_eval.HOLD_RESEARCH (the hold searched again every decision).
+Nothing is promoted and nothing in the repo was edited apart from this log and the best-scores CSV.
+07:51 addendum: stophr (STOP_WHEN_NONE + HOLD_RESEARCH, eight maps, 32 pairs) -1.9 +- 2.3, falls 0.59 -> 0.25, fallback decisions
+28 -> 13, stalled seconds 27.7 -> 28.7: the falls go but the points do not come back (Sprawl -11.0, Cragmire -5.5). Both stop
+variants closed as built. Launched 07:52: nodrop6 on fresh seeds 9-12, Cragmire / Vortex / Sprawl (baseline hop/s12 conf) and
+Bowl (baseline bowl/w7/bowl2 open16), both pools, 32 rounds, output scratchpad night/w6. Tools and the frozen modules are
+copied to C:/Users/doug/pq_archive/night_2026-12-01 (README.txt).
+08:32 nodrop6 on fresh seeds 9-12 (32 pairs, Cragmire / Vortex / Sprawl / Bowl): +0.5 +- 3.1. All seeds together, 78 pairs:
++0.64 +- 1.49 (26 rounds identical; the 52 changed rounds +1.0 +- 2.2). Per map: Cragmire +10.1 +- 5.7 (14, rescues 25 -> 19),
+Sprawl -6.9 +- 4.2 (14), TreasureBox -5.8 +- 4.0 (4), Vortex +1.5 +- 3.0 (14), Bowl +0.7 +- 0.9 (12), the other five unchanged.
+The rule helps where the low place is a trap (Cragmire) and costs where the marble drops off a deck for a powerup and gets back
+up cheaply (Sprawl, TreasureBox). Not a general win as built: closed in this form. What it points at is the route distance out
+of Cragmire's low places (11-28 finding: the lookup snaps to a node above, so a pit looks 30 u from the gem). Nothing running.
