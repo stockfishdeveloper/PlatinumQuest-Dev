@@ -15484,3 +15484,351 @@ Sprawl -6.9 +- 4.2 (14), TreasureBox -5.8 +- 4.0 (4), Vortex +1.5 +- 3.0 (14), B
 The rule helps where the low place is a trap (Cragmire) and costs where the marble drops off a deck for a powerup and gets back
 up cheaply (Sprawl, TreasureBox). Not a general win as built: closed in this form. What it points at is the route distance out
 of Cragmire's low places (11-28 finding: the lookup snaps to a node above, so a pit looks 30 u from the gem). Nothing running.
+
+### 2026-12-02 07:26 - 10:10 search for the next points idea (operator: "go to work finding our next idea"): nothing positive yet
+Repo untouched apart from this entry; every test rule is a module copy in the session scratchpad d2/frozen loaded with --module.
+Baseline = HEAD (planner code 07c93fcbb), scratchpad bowl/w7 open16, seeds 5 6, both pools. Tools: scratchpad d2/*.py.
+
+ACCOUNTING (real-game journals v2real_*, 44 rounds, and the human demos):
+* Round ledger (tools/points_ledger.py): trips between gem groups = 146 s of a round (58 percent), 7.4 s a trip; the human 6.2-6.8 s
+  (TreasureBox, Duplex, Bowl). In-group collection is level with the human except TreasureBox (0.90 vs 0.74 s a gem).
+* Stick: controllers.inc already sends the camera-diagonal stick (sqrt 2); the engine caps each axis at maxRollVelocity 15, so the
+  ground allows 21 u/s; the speed law settles at 0.91 x its target (gain 4). Not a lever.
+* Trip start: the planner changes velocity by 9.3 u/s in the first second after a group's last gem (ground limit ~11); the flat
+  speed is turning (it leaves the last gem at 7 u/s, median 100 deg off the next group). Not a lever.
+* Climbs (d2/climbs.py: arrivals on ground >= 1 u higher, ramps excluded): 86 percent take one take-off; excess over a clean climb
+  7.0 s a round (Cragmire 19.6, TreasureBox 17.2, Concentric 12.2).
+* Raised gems picked from below (d2/under.py): 6.3 a round, excess over the full-meter time 2.5 s a round (Concentric 8.5).
+* Powerup goals (d2/pwgoals.py): 7.9 completed a round (11.7 s heading for them), 11.4 dropped (6.6 s; Cragmire 21 s, TreasureBox
+  13 s, Sprawl 12 s). Sim recordings with a logging copy (d2/diagpw.py, pwrep.py; 4 maps): 14 completed / 28 dropped, 17 s heading
+  for dropped ones; the extra-walk test (<= 4 u, no hysteresis) flips at the next look in half of the drops. Pickup gaps > 8 s that
+  contain 3+ s of a powerup goal: 10.8 s a round beyond 8 s (Vortex 32, Cragmire 21). Helicopter held median 9 s (Cube 106 s a round).
+* Acceleration achieved (0.19 s windows, 4 maps): planner on the ground p90 +12 u/s2 at 3-6 u/s, +6.4 at 12-15, +3.6 at 15-18, +1.7 at
+  18-21; in the air p90 +6.5 at every speed; median ~0 above 6 u/s. Human (ground + air) p75 +5 in every band up to 33 u/s, median
+  +1.4 to +2.6 between 9 and 21 u/s.
+* Free straight floor ahead of the marble along its velocity during trips (d2/ahead.py, walk grid): >= 16 u for 67 percent of the
+  ground travel time on Cube, 53 Sprawl, 52 Duplex, 48 TreasureBox, 33 Fractured, 32 Vortex, 17 Concentric, 15 KOTM, 12 Cragmire
+  (room all around: median 1-4 u, so the open-floor rule never applies there); speed there 11-12.7 u/s.
+
+SIM ARMS (pairs vs HEAD, night/pairs2.py):
+| arm | rule | pairs | points | note |
+| nodetour | --opportunistic-powerups=0 | 40 | +0.2 +- 2.2 | Sprawl -14.2, Vortex -7.2, Fractured / KOTM / TreasureBox +5: the detours pay what they cost |
+| sticky12 | reliability_eval_s1.py DETOUR_STICKY_U 12: the chosen item stays eligible to 12 u of extra walk, ranks first | 36 | -2.0 +- 2.9 | Cube -10.8, Vortex -6.8, TreasureBox +8.5 |
+| dropban | DETOUR_DROP_BAN_S 10: a dropped goal item is banned 10 s | 36 | -2.1 +- 2.2 | Cragmire -13.2, Sprawl -7.5 |
+| noheli | reliability_eval_s2.py DETOUR_NO_HELI: no detour for a Helicopter | 23 of 28 | -0.4 +- 2.3 | |
+| ahead20 | search_a1.py AHEAD_DECEL 20: settled-ending limit and extra fast top from the straight floor ahead | 10 (stopped) | -8.1 +- 4.4 | traced speed profile unchanged (share >= 18 u/s the same): ground acceleration fades above 15 u/s |
+| hop20 | search_h1.py: ahead20 + HopProposal (jump held + full stick) offered with 16 u+ ahead, 9 u/s+, gem 25 u+ | 3 (stopped) | - | fallback decisions 34 -> 90 |
+Candidate-level look at the hop plans (d2/hopdiag.py, Duplex / Cube, 100 s each, same states): offered in 8 percent of searches;
+61 percent / 41 percent rejected (ending unsupported), the valid ones make LESS route progress in the 3 s forecast than the chosen
+plan (Duplex 28 vs 54 u, Cube 60 vs 62 u at 60-100 u from the gem) and end at 5-9 u/s: aimed at the route waypoint they leave the
+straight or hit something. Archive check: the 11-27 HopProposal braked back to HOP_SETTLE_TOP 17 inside every plan because
+terminal_support rejects endings at 18 u/s and above; with that gate lifted on straights the hops still do not pay.
+Reading: straights with the marble already at 9 u/s+ are ~8-10 percent of a round, so even a hop rule that worked would be worth
+about 1-2 points; the human's pace comes from pushing in the air through the whole trip, turns included. A 36-pair arm resolves
++-2.2 to +-2.9: none of today's rules is a gain at that resolution, and none showed its mechanism in the traces. Nothing promoted.
+
+### 2026-12-02 12:54 - 13:40 operator's Vortex Effect demo: the gap is void crossings with carried powerups
+
+The operator recorded one Vortex Effect round for reference (record_demos.py --terrain VortexEffect_Hunt + marbleblast_mbx.exe
+-offline -autotrain VortexEffect_Hunt, normal camera): demos/demo_20261202_125821.npz, 169 points, 6 falls. Planner real game
+(v2real, 4 rounds): about 110.
+* In-group collection is level: 1.18 s a gem (human) against 1.22 s. Trips between groups: 5.4 s against 11.2 s, path / straight
+  1.32 against 1.68, path speed 13.9 against 9.3 u/s; 23 groups reached against about 15.
+* Void crossings (no walkable floor under the marble) of 15 u or more: about 14 a round for the human at 22-35 u/s take-off, 2 for
+  the planner. The human picks up 17 powerups a round and carries them to the crossing (Super Speed: 8 uses, held median 6.6 s;
+  Super Jump 4, fired at 18 u/s; Helicopter 3; 42-48 u covered in the 2 s after a use, 50-75 percent of uses cross 12 u+ of void;
+  18 Blasts, 44 percent across void). The planner: 3.5 Super Speed, 3.2 Super Jump, 0.2 Helicopter uses, held 1.3-2.0 s, 20-30 u
+  in 2 s, 0-29 percent across void; 26 Blasts, 4 percent across void. gap_links counts on at most 13 u/s at take-off.
+* All maps, real rounds: 77 percent of the planner's trips of 40 u+ start with nothing held. Where the walking route is at least
+  1.5 x the straight line: nothing held 11.1 s, Super Jump held 7.4 s, Super Speed held 8.9 s (7 trips each).
+* Lead (nothing built): a powerup in hand at the start of trips that detour around a void (keep it instead of using it within 2 s,
+  fetch one when the next trip detours), aimed across the void. To be checked first by a same-state sim comparison.
+* Trap found: TerrainGrid.cell_of() indexes the 1 u walk grid (walk_z / walkable), not heights (0.25 u).
+
+### 2026-12-02 13:15 - 15:10 powerup use after the Vortex demo: ceiling measured, three launch rules tested, none positive
+
+All in the sim with scratchpad copies (session scratchpad d2/); the repo's planner code is unchanged.
+* Ceiling bench (d2/freepow.py wraps the sim world and hands the marble a Super Speed at every new group spawn when it holds
+  nothing; not a rule, a measurement): +6.1 +- 3.3 against production (20 pairs, seeds 5 6, 14 better / 2 worse): Vortex +12.8,
+  Cragmire +6.2, Cube +5.5, Fractured +3.8, Sprawl +2.2. Super Jump on Vortex +7 +- 12 (4 pairs), Helicopter -2 +- 9 (4). Trips of
+  30 u+ get 8-11 percent shorter (Vortex 11.7 -> 10.4 s). A first batch was invalid (the grant tested the sim's
+  inventory_context held_type, which keeps the last powerup after a use; about one grant a round): discarded.
+* Real rounds (v2real): 5.1 Super Speed uses a round, 26 percent inside a gem group, 13 percent in the first 2 s of a trip.
+* Same-state diagnosis on Vortex with a Super Speed in hand at trip starts (d2/powdiag.py, about 600 searches): about 14,000
+  use plans forecast, 98-100 percent rejected no_supported_continuation; half of the searches end with no valid plan at all.
+  The rejected flights: about half leave the platform at once and never land, about half land 20-26 u out at 25-28 u/s and
+  run off the next edge. Families appended late are starved by the search deadline.
+* Route graph with Super Speed gap edges (28 u/s take-off, gaps to 45 u): Vortex route cost unchanged (112 u for 78 u straight).
+  The human's crossings are high flights over walls (z up to 17), not lip-to-lip gaps.
+* Human technique after a use (demo): in the air 83-94 percent of the next 3 s, 57-81 u covered, 22-31 u/s after 0.5 s and
+  2-13 u/s after 3 s (stick held back in the flight); 4 of 8 Super Speed uses still ended in a fall.
+* Test rules (frozen copies search_x1 / x2 / x3, default off), measured in the bench against the free-Super-Speed baseline:
+  POW_LAUNCH_BLAST (use + jump + Blast take-off) +0.7 +- 1.6 (6 pairs);
+  KICK_TO v2 (launches aimed at a landing spot with a 20 u runway, replacing the standard launches, forecast first)
+  -1.1 +- 5.3 (14): Cube +15.5 (4), Sprawl -19.5 (2), Vortex -17.0 (2);
+  KICK_TO v3 (landing short of the ballistic range so the air control brakes) -5.5 +- 4.7 (18): Cube +4.5, Cragmire -2.0,
+  Fractured -5.0, Sprawl -9.5, Vortex -17.5.
+  Flight dumps: on Cube the v3 flights end on floor at about 5 u/s (68-81 percent) but are mostly refused by use_margin; on
+  Vortex the flights last about 1.3 s, too short to shed speed (35 -> 27 u/s), and suitable spots are rare. Forecasting the new
+  plans first costs the basic families their budget (rescues 0.28 -> 0.72, stalled seconds 24.8 -> 29.4).
+* Nothing promoted. Reading: the human's Vortex advantage is (many powerups fetched) x (each one turned into a 60-80 u flight
+  that ends slow); the planner is short on both and neither alone pays. The bench is the tool to keep (it exercises the use
+  logic about 14 times a round instead of 0.7).
+* 15:23 final: KICK_TO v3 -4.9 +- 4.3 on all 20 pairs (Cube +4.5, Cragmire -2.0, Sprawl -4.2, Fractured -5.0, Vortex -17.5);
+  the same launches ADDED to the standard ones instead of replacing them (KICK_TO_REPLACE=False; Cube, Sprawl, Vortex)
+  -0.3 +- 2.9 (12 pairs): neutral. Closed in this form; no sims running.
+
+### 2026-12-02 21:52 - 2026-12-03 01:15 Super Jump into a ceiling at 1x (TreasureBox): cause found, head-hit rule baked into search.py
+
+* Operator watched `play_realtime.ps1 -Map TreasureBox_Hunt` (journal dynamics_reports/realtime/20261202/
+  TreasureBox_Hunt_20261202_215259.jsonl; paused at 70 points with 140 s left). Tick 1713-1743: the planner fetched a Super
+  Jump at (26,38) as a powerup goal, chose `use_7_jump_5` one decision later and hit the underside of the deck (z 7.5) at
+  (30.6,36.2); about 1 s and the powerup lost. Operator: never the best decision; find a rule that nudges the planner away
+  from it, general for all maps, at no cost in average points; later: no hard ban (a ceiling hit can be useful), penalize a
+  head-hit powerup plan unless it leaves the marble better off than not using the powerup.
+* Cause (from the journal's candidate lists): the collision map has the ceiling and the forecast included the bounce; nothing
+  prices a head hit. With a Super Jump held below a raised gem the use plans are forecast first (v21). At 1x a search gets
+  0.05-0.3 s; that one ended after 9 plans, all use plans, 8 rejected; apply_use_margin and apply_use_gain both pass when no
+  valid ordinary plan exists, so the survivor won unopposed (a full search 0.5 s later: rolling 104 vs 101.5). Past 1x
+  journals: 5 of 49 powerup-plan starts had no ordinary plan forecast; 2 of 14 Super Jump uses hit a ceiling.
+* Rule now in nav/marble_dynamics/search.py (USE_CEILING=True, apply_use_ceiling, called right after apply_use_margin): a
+  powerup plan whose forecast is knocked down from above on the way up (vertical speed >= 4 then <= -1 u/s one reply later,
+  with a mesh surface right above the rising marble) before any pickup must beat the best valid ordinary plan by the use
+  margin + USE_CEILING_PENALTY_U 10 (the price of a side impact), else 'use_ceiling'. Its cost is untouched; it stands when
+  no valid ordinary plan exists or when it alone collects. When that search forecast no ordinary plan at all, route / direct
+  / throttle_0.4 / accelerate_then_brake / stop are forecast on an EXTRA_JUMP_S extension for this comparison only and join
+  the candidates only when a head-hit plan was rejected. Searches without a head-hit powerup plan are exactly as before.
+* Sim results of the baked rule (frozen copy search_x11 = the baked code; scratchpad d2/):
+  plain rounds, nine maps, seeds 5 6: +0.08 +- 0.58 (36 pairs, 34 identical rounds; Cragmire +0.8, all other maps 0.0);
+  free Super Jump at every trip start, 2 s budget: +0.4 +- 0.4 (16 pairs, 13 identical);
+  free Super Jump, --budget 0.2 (1x-like searches): +1.5 +- 3.0 (20 pairs); head hits 25 of 143 Super Jump uses -> 2 of 155.
+  The head-hit test run over the real round's recorded path flags exactly tick 1723. test_search.py 54 passed; a full round
+  with the edited file is identical to the frozen copy over 3,750 decisions. Not measured in the real game.
+* Versions that failed first (all sim, frozen copies, repo untouched): route/direct reordered in front of the use plans
+  -7.2 +- 3.9 / -7.3 +- 4.4 (16 free-Super-Jump pairs each; falls and fallbacks double); +10 u added to the plan's cost:
+  reorders the use plans among themselves (Sprawl -9..-13: a harmless head-hit hop 21 u better than rolling lost to a worse
+  launch); a general reference forecast in every cut use-first search: plain nine maps -5.3 +- 2.9 (9 pairs, 0 better / 4
+  worse): the use margin then rejects powerup uses that today pass unopposed, and holding the powerup costs points.
+* Lead from that last result (not tested): powerup uses that escape the use margin score better than uses held back by it;
+  a lower use margin (use_margin_s) in plain nine-map rounds is worth a test of its own.
+* Tools kept in the scratchpad: d2/freepow2.py (free powerup + Super Jump use / head-hit counters), freepow3.py (+ a line per
+  chosen use plan with the best ordinary plan), fpjob3.sh / fpjob4.sh (2 s / 0.2 s budget), mk_x4..x11.py, mk_prod.py;
+  backup of search.py before the edit: d2/search_before_ceiling_rule_20261203.py.
+
+### 2026-12-03 11:43 - 12:15 Sprawl at 1x: wasted Super Speed uses, cause found; head-hit rule taken out of the tree; test launched
+
+* Operator watched `play_realtime.ps1 -Map Sprawl_Hunt` (journal dynamics_reports/realtime/20261203/Sprawl_Hunt_20261203_114407.jsonl,
+  paused at 157 points with 40 s left) and called out two Super Speed uses: one flew into a wall, one took a single gem inside a
+  group and carried the marble out of position.
+* The head-hit rule of the entry above (USE_CEILING) was REMOVED from search.py at 12:10 on the operator's word ("if it wasn't
+  a clear gain get rid of it"): level on points (+0.08 +- 0.58). Patch kept: C:/Users/doug/pq_archive/supersjump_ceiling_rule_2026-12-03.patch
+  (also scratchpad d2/frozen/search_x11.py). search.py is back at HEAD.
+* Cause, from the candidate lists (journal rows 4026 and 3913):
+  - In-group use (tick 4048, 4 gems within 6-8 u, 4.4 u/s): Super Speed plan = 24.2 u to clear the spawn + 71.7 u of penalties
+    (3 side impacts, ledge drop, 8.9 u/s away from the next gem, one gem only) = 95.9 u; best rolling plan 46.7 u. The spawn value
+    gives 100 u of credit per gem collected inside the forecast (spawn_value.SV_PICK_CREDIT, connected.MODE off); the use plan
+    collected at reply 12, none of the 37 valid rolling forecasts reached a gem, so the use plan read -4.1 against 46.7.
+  - apply_use_margin skips its check when a use plan forecasts a pickup and no non-use plan does ("kept whatever its cost").
+  - Wall smack (tick 3935, gems 38 u away): 11.4 against 91.7 as listed; without the credit 111.4 against 91.7 (2 side impacts).
+  - apply_two_level then overwrites the re-ranked plans' cost (-150 + time) and drops the cluster penalties (noted, not changed).
+  - Of the other three Super Speed uses: two good trips (64 u and 58 u flights, gems 2 s after the kick); one launch from 3 u/s
+    whose forecast was clean but which clipped a lip on landing in the game (16 -> 6.5 u/s): a forecast miss, separate.
+* Test (operator approved 12:10; sims only, repo untouched): scratchpad d2/mk_y1.py -> d2/frozen/search_y1.py, USE_FAIR: in
+  apply_use_margin, when the spawn value priced the candidates, a powerup plan is compared with the best plan that keeps the
+  powerup on cost + 100 u per forecast gem (the credit taken out of both sides) and the automatic pass is dropped. Arms: plain
+  nine maps x 2 pools x seeds 5 6 (d2/ty1 y1, base bowl/w7/nine:open16) and free Super Speed at every trip start on five maps
+  (d2/fp8y ssy1 vs ssbase; d2/freepow4.py counts Super Speed uses, uses with 2+ gems within 12 u, and speed losses of 8 u/s+
+  within 1.5 s of a use). Result: see the next entry.
+
+### 2026-12-03 12:13 - 13:14 USE_FAIR sim test: level on points, not promoted
+
+* Plain nine maps (36 pairs, base bowl/w7/nine:open16): +0.36 +- 2.12 (18 better / 12 worse; TreasureBox +16.2, Sprawl -14.0,
+  Fractured -4.0, the other six within +-4). Free Super Speed at every trip start (20 pairs, five maps): -1.05 +- 2.44.
+  The fair comparison overturned 12,551 of 159,339 powerup-plan checks in the free-powerup rounds (118 the other way).
+* Behaviour (scratchpad d2/sskicks.py on the round logs; a kick = +15 u/s in one decision): plain rounds, Super Speed kicks a
+  round 4.4 -> 3.0; kicks followed by a speed loss of 8 u/s+ in one decision within 1.5 s: 103 of 158 (65 percent) -> 58 of 108
+  (54 percent); kicks inside a group (pickup in the 2 s before, same group, 2+ gems left) with at most one gem in the next 3 s:
+  6 of 16 -> 2 of 12. Free-powerup rounds: kicks 11.2 -> 8.5 a round, speed-loss kicks 56 -> 47 percent.
+* Reading: the rule removes about a third of the kicks and the removed kicks were worth about as much as rolling. Not a points
+  gain, so nothing was put into search.py (HEAD). Open finding: in the current planner about two thirds of Super Speed kicks
+  lose 8 u/s+ in one decision within 1.5 s. Test copy: scratchpad d2/frozen/search_y1.py (generator d2/mk_y1.py).
+
+### 2026-12-03 20:13 - 20:30 The "65 percent" of Super Speed kicks, read again: mostly climbs and end-of-trip hits; no pool of wasted kicks
+
+Operator: "yeah go after the 65%". Reading only (round logs and journals; no sims, no planner edits).
+
+* CORRECTION of the 13:14 entry: the speed column of the sim round log is HORIZONTAL speed. A kick into a wall or ramp that
+  turns speed into height counted as a "speed loss". Re-sorted (scratchpad d2/kick65.py), 158 kicks in the 36 baseline rounds:
+  55 no hit, 58 hit followed by a height gain of 2 u+ (climbs, up to 19 u), 45 hit with no climb (33 of the 103 hits come
+  within 0.33 s of the kick; 22 of those are climbs).
+* Same sort on REAL rounds (v2real campaign, 44 rounds, exact velocities, kicks = held Super Speed gone + velocity jump 12 u/s+;
+  scratchpad d2/realkick_extract.py, d2/realkick.py): 223 kicks = 5.1 a round: 151 no hit (68 percent), 39 climbs, 14 hits after
+  20 u+ of boost, 19 early hits with no climb (9 percent), 0 falls within 3 s. 1x journals 10-29..12-03 (17 rounds, d2/rtkick.py):
+  139 kicks, 86 no hit, 27 climbs, 20 late hits, 6 early hits (4 percent). The sim hits about twice as often as the real game
+  with the same planner (33 immediate hits of 158 in the sim, 9 of 159 real without Bowl); cause not known.
+* Value of a kick (d2/kickval.py: time from the kick to the first gem of the new group, against trips with no kick on the same
+  map from the same distance and height difference; observational):
+  - sim plain: all +1.53 +- 0.40 s (113 trip kicks); no hit +2.60; climb +1.13; late hit +1.34; early hit -0.49 (12 kicks).
+  - sim free Super Speed: all +2.11 +- 0.38 (192); no hit +2.83; climb +1.44; late hit +1.97; early hit +0.27 (13).
+  - real: all +1.71 +- 0.57 (164); no hit +2.38; climb +0.88; late hit +0.67; early hit -3.75 +- 5.2 (9 kicks, three of them
+    20-30 s trips on Duplex and Cragmire). Kicks fired below 6 u/s that then hit: -2.9 +- 3.9 (12).
+  - real total: kicks save about 6.4 s a round. If every hit kick saved what a no-hit kick saves: +2.5 s a round (about 1 point).
+* Reading: hit kicks are worth about 1 s against 2.5 s for no-hit kicks, and still better than no kick; the plainly wasted
+  ones are 4-9 percent of kicks. The whole class is worth about 1 point a round at the ceiling, below what 36 pairs resolve
+  (+-2). Nothing proposed to build on it. USE_FAIR patch kept: C:/Users/doug/pq_archive/use_fair_rule_2026-12-03.patch.
+
+### 2026-12-03 21:35 - 22:20 Idea search: trip starts, and a double time charge on long forecasts (proposal, not tested)
+
+Operator: "well work on finding the next good idea then". Reading + sim diagnostics with the UNCHANGED planner; no test arm run.
+
+* Ledger of slow gaps (44 real rounds, scratchpad d2/gapledger.py): gaps 4 s+ over the median for their distance hold ~31 s a
+  round (scaled to 300 s); Cragmire alone ~80 s of its 240 s (pit trips, powerup detours, under raised gems).
+* Trip starts (d2/legstart.py on tools/points_ledger timelines, d2/tripstart.py): TreasureBox trips 20 u+: human 6.6 s, planner
+  8.3 s; progress toward the next group 4 s after the last pickup 46 u vs 27 u. Duplex: human 5.8 s (path 1.12 x the line,
+  15.6 u/s), planner 9.0 s (1.43 x, 11.1 u/s). Planner, all maps (494 trips): toward-speed -0.5 / 4.8 / 8.5 / 10.7 u/s at
+  0 / 1 / 2 / 3 s; speed dips 7.0 -> 5.7 in the first 0.5 s. The sim shows the same profile (d2/simtripstart.py).
+* 1x journals (d2/gatecost2.py): in 17 percent of trip searches a plan family rated 0.5 s+ better is rejected with every
+  version of it for 'no_supported_continuation' (forecast ends in the air); chosen instead: steering, throttle, the kept plan.
+* Same-state test at trip starts in the sim (d2/startdiag.py, d2/startrep2.py; 77 trips, nine maps): the best plain "full
+  speed for 3 s" plan (route-following or straight at the gem, with one jump) that is on a floor at 3 s is ahead of what the
+  planner did by 4.8 u on average (Duplex 12.3 u in 75 percent of trips; Sprawl 5.5; TreasureBox 4.0; Vortex, Cragmire ~0).
+  So plan choice at the start is worth ~0.4 s a trip at most outside Duplex; the human's speed (16 u/s at 2 s) is not in it.
+  TRAP: route.distance() is a COST (edge cells x2) and jumps between levels; it is not a path length and not a progress measure.
+* FOUND in the cost code: since 11-04 the spawn value prices every candidate at 8 u x (forecast time + model time for the
+  rest) (spawn_value.candidate_value, SV_EVAL_REPLIES 0 = the candidate's own end). Three older rules still add a second
+  charge of 8 u per extra second of forecast to plans with no pickup: powerup plans (search.py ~1413, also
+  parallel_search.py 146), ballistic projections (project_exact ~1707), launch landings (continuation_time_price); lip_skill.py
+  282 does the same. Diagnostic d2/dbl.py (120 s of a round, six maps): 900-8,000 candidates a run carry both charges, median
+  extra 8-20 u (1.0-2.6 s); a simple re-rank changes the choice in 4-27 searches per 120 s (Sprawl 27, 20 of them to a powerup
+  plan; Duplex 15; TreasureBox 9), almost all on trips, cost gaps 0.3-0.7 s.
+* Test copy built, NOT run: scratchpad d2/mk_z1.py -> d2/frozen/search_z1.py, search.SV_TIME_ONCE (default False): the three
+  search.py charges are skipped for candidates the spawn value priced. Job lists d2/z1c.jobs (18 plain jobs) and d2/z1f.jobs
+  (10 free-Super-Speed jobs). Waiting for the operator's word.
+
+### 2026-12-04 00:17 - 02:00 Night idea tests (operator: "go ahead and iterate all night on these ideas starting with the most promising first")
+
+Sims only, on scratchpad COPIES of planner files; the repo planner stays at HEAD. Baseline = HEAD rounds bowl/w7/nine:open16
+(nine maps, both pools, spawn seeds 5 6). Summary tool night/pairs2.py. Scratchpad folder d2/ of session c6f02a04.
+
+* z1, the double time charge (d2/frozen/search_z1.py, search.SV_TIME_ONCE): plain rounds +0.89 +- 2.12 (36 pairs, 11 better /
+  11 worse / 12 identical); free-Super-Speed rounds +0.50 +- 2.72 (20 pairs); kicks a round 4.4 -> 4.0. LEVEL. Not promoted.
+* Duplex end-state rule (d2/gate.py, d2/gaterep.py; 150 s of a round, HEAD): 51 percent of trip plans are rejected for
+  'no_supported_continuation'; a 24 / 40 reply longer forecast makes a cheaper valid plan in only 3 percent of trip searches.
+  The rejected fast plans do run into the map's holes and moats. The rule is right there. CLOSED.
+* Duplex against the operator's demo (demo_20261103_135247; d2/speeddist.py, d2/humlevel.py): collecting 9.2 vs ~8.3 u/s and
+  the first 2 s of a trip 9.6 vs 7-9 u/s are close; the gap is the middle of trips: human 16.1 u/s with 42 percent of that
+  time at 18 u/s+, planner 9-12 u/s with 2-7 percent. Both get onto the 2 u walkways through the air at the same rate
+  (4-6 a minute).
+* s1, full-speed trip plans (d2/frozen/search_s1.py = z1 + GO_PLANS: top 60, 48 replies, plain and with a jump at reply 18 /
+  28, route and direct): +0.03 +- 1.92 against HEAD (36 pairs), -0.86 +- 1.88 against z1; chosen in 3 percent of decisions;
+  Duplex mid-trip speed unchanged. Same-state check (d2/godiag.py): the go plans are valid in 80-94 percent of trip searches
+  but cost a median 0.9 s (Duplex) / 2.3 s (TreasureBox) more than the chosen plan: with no speed cap they overshoot the
+  route's turns. The production horizon is already 48 replies. LEVEL. CLOSED.
+* Stall ledger (net displacement under 6 u over 3 s, no pickup; d2/stall.py on sim logs, d2/realstall.py on the 44 real
+  rounds of the v2real campaign): 7.7 s a round in the sim, 7.6 s in the real game. Real: Cragmire 33 s, Vortex 15 s,
+  Concentric 12.5 s, Fractured 7.5 s, the rest under 4 s. Real episodes of 1.5 s+: 4.2 of 5.2 s a round have the Blast meter
+  under half; 3.9 s with four or more gems still out.
+* Cragmire (d2/routeprobe.py, d2/traptime.py, d2/floormap.py): the lower level (courts at z 0, corridors down to z -6 under
+  the terraces) has no path up in the route graph (the terrace is 7 u above; climb links stop at 6.5 u). Real rounds: ~26 s
+  a round on such floor, no gem collected there. Entries seen in the journals: (1) opportunistic powerup detours to items
+  down there (reliability_eval.pick measures a leg with no path as the straight line + 5 u, terrain.dist_at's fallback, so the
+  detour passes the 4 u test; e.g. candidate 356281947 decision 690-790: Super Speed at (0, 7.5, -4.4), then 27 s to get
+  back up); (2) drops off the terraces. Also: the terrain map keeps 4 levels a cell and Cragmire's centre has 5 (the bottom
+  corridor floor is missing in ~30 cells; its pieces are separate components).
+* Vortex real rounds: 18-49 s a round with a gap run-up point as the goal ('unresolved_destination'); e.g. baseline
+  356281947 decisions 960-1150: 12 s around one run-up point, the goal flipping between it and three gems.
+* Running since 01:35: d2/frozen/reliability_eval_t1.py, arms t1 (DETOUR_REAL_PATH: a detour needs a real path to the item
+  and from the item to the gem) and t2 (NO_WAY_U 40: RoutePlanner.distance from mapped floor with no path = straight line +
+  40 u), 36 jobs into d2/tt12.
+
+### 2026-12-04 02:00 - 03:45 Night idea tests, part 2: the powerup detour rule (sim result; proposal, NOT in the repo)
+
+* Cause (code + real journals): reliability_eval.pick accepts an opportunistic powerup detour when
+  to-item + item-to-gem - direct <= 4 u, all three from RoutePlanner.distance. Where the route graph has no path,
+  terrain.dist_at returns the straight line + 5 u, so an item on a level with no way to it, or no way back to the gem, passes
+  as a short detour. Real rounds (v2real campaign, d2/realdetour.py, 'path to the item' test only): Cragmire 7.0 such goals a
+  round (14.6 s a round with that goal), the item picked up in 21 percent, the next gem a median 12.1 s after the goal starts
+  against 6.3 s for detours with a path; Duplex 1.5 a round (never picked up, 12.4 s against 5.8 s); none on the other eight maps.
+* t1 = DETOUR_REAL_PATH (scratchpad d2/frozen/reliability_eval_t1.py): a detour is considered only when the marble's floor has
+  a real path to the item and the item's floor has a real path to the gem (the node's goal-field value is finite; a point off
+  the map is unknown and passes). Sim against HEAD, pairs by (map, pool, spawn seed), seeds 5 6 (d2/tt12) and fresh seeds 7 8,
+  Cragmire also 9-12 (d2/tb78; summary d2/t1sum.py):
+  Cragmire +16.44 +- 3.34 (16 pairs, 14 better / 1 worse); Concentric +1.62 +- 0.98 (8); Duplex +0.62 +- 4.09 (8);
+  CubeIsle -0.88 +- 1.19 (8); TreasureBox -2.00 +- 5.35 (8); Vortex -2.25 +- 3.77 (8); Fractured -4.00 +- 3.01 (8, 2 better /
+  3 worse); KOTM, Sprawl, Bowl identical to HEAD (20 rounds). All 84 pairs +2.48 +- 1.24 (29 better, 13 worse, 34 identical);
+  equal weight per map (10 maps) +0.96. Cragmire sim: stalled time 27.7 -> 16.8 s a round, 128 -> 150 points on seeds 5 6.
+  The rule fires on Cragmire (25 percent of detour checks), Duplex (30), Fractured (75: items and gems on different islands)
+  and under 2 percent elsewhere.
+* t2 = NO_WAY_U 40 (RoutePlanner.distance from mapped floor with no path = straight line + 40 u, every caller): +1.47 +- 1.90
+  (36 pairs, 5 identical). LEVEL, dropped.
+* Running since 03:45: t3 = t1 with DETOUR_BACK_IF_DIRECT (d2/frozen/reliability_eval_t3.py): 'no path from the item to the
+  gem' refuses the detour only when the marble's own floor HAS a path to the gem, so a gem on another island keeps its detours
+  as at HEAD. Seeds 5 6 into d2/tt3, then seeds 7 8 (d2/tt3b) and Cragmire 9-12 (d2/tt3c, d2/tt3d).
+* Duplex route graph, checked and closed: all 7,855 step-down walk edges of 1.5 u+ are removed by the straight-roll sweep in
+  geometry_route.walking_terrain, but an 'over the edge, then down' sweep passes only 1 percent of them (many lower map levels
+  there are faces inside the solid walkway blocks; 3,153 single-node regions), and in play the planner drops off walkways as
+  often as the operator does (4-5 a minute, d2/humlevel.py). No test run. TRAP: static_cache.cached_walking keys its graph cache
+  on the repo's geometry_route.py and listed constants; a module copy must change a keyed constant or it shares the
+  production cache file.
+* Repo-form patch of t1 (not applied): scratchpad d2/detour_real_path_2026-12-04.patch (35 lines, reliability_eval.py only,
+  no DLL change). The operator decides; a real-game check only on the operator's word.
+
+### 2026-12-04 03:45 - 05:35 Night idea tests, part 3: the detour rule in its crossing-aware form (sim result; proposal, NOT in the repo)
+
+* t3 (t1 with 'no path back' applied only when the marble's floor has a path to the gem): seeds 5 6, 34 pairs +3.35 +- 1.99;
+  same as t1 on those seeds (+2.97 +- 1.76); Fractured -10.25 +- 7.91 (4). It does not spare the island map. Dropped.
+* t4 = t1 + DETOUR_CROSSING_OK (scratchpad d2/frozen/reliability_eval_t4.py): a detour leg with no path in the route graph
+  still counts when the planner's own crossing table joins the two walking components (crossings.first_hop: a chain of
+  jumpable gaps). Fractured: 0 detours refused (1,736-1,860 legs a job pass through the crossing table); Duplex 24-32 refused
+  a job; Cragmire 1,033-1,775 refused a job (402-520 pass through the crossing table).
+  Sim against HEAD (d2/t1sum.py t4 d2/tt4 d2/tt4b d2/tt4c d2/tt4d; seeds 5 6 and fresh 7 8, Cragmire 5-12):
+  Cragmire +12.81 +- 3.97 (16 pairs, 14 better / 2 worse); Duplex +0.25 +- 3.20 (8, 3 identical); Fractured -1.00 +- 1.00
+  (8, 6 identical); TreasureBox -2.62 +- 4.85 (8, 3 better / 2 worse / 2 identical); Concentric, CubeIsle, KOTM, Sprawl,
+  Vortex identical to HEAD (40 rounds), Bowl identical (2 rounds in). All 82 pairs +2.17 +- 1.10 (19 better, 7 worse,
+  53 identical); equal weight per map (10 maps) +0.94.
+* Cragmire pair by pair (16 pairs, d2/cmp14.py): t1 +16.4, t4 +12.8, t4 - t1 = -3.6 +- 2.5 (within noise).
+* Repo-form patches (NOT applied; reliability_eval.py only, no DLL change, no flag):
+  C:/Users/doug/pq_archive/detour_real_way_t4_2026-12-04.patch (t4, 42 lines; a 90 s Cragmire check of the repo-form copy
+  gives the same 46 pickups at the same times as the tested copy) and detour_real_path_2026-12-04.patch (t1, 35 lines).
+* The sim spends less time below the Cragmire terraces than the real game does (0-11 s a round against 16-26 s), so the
+  real-game size may differ from the sim's; the real journals show the mechanism (7 no-path powerup goals a round, next gem
+  a median 12.1 s later against 6.3 s). A real-game check is the operator's call.
+* Running 05:35: HEAD and t4 on TreasureBox, Duplex, Fractured with seeds 9-12 (d2/tx910, d2/tx1112), 24 jobs, to tighten
+  the three other maps the rule touches.
+* FINAL 06:07 (t4 against HEAD, 108 pairs; d2/t1sum.py t4 d2/tt4 d2/tt4b d2/tt4c d2/tt4d d2/tx910 d2/tx1112):
+  Cragmire +12.81 +- 3.97 (16 pairs, 14 better / 2 worse); Duplex +0.69 +- 2.51 (16; 5 better / 3 worse / 5 identical);
+  TreasureBox -1.62 +- 2.49 (16; 4 better / 3 worse / 7 identical); Fractured -0.50 +- 0.50 (16; 14 identical, 1 worse);
+  Bowl (4), Concentric, CubeIsle, KOTM, Sprawl, Vortex (8 each) identical to HEAD. All pairs +1.69 +- 0.89 (23 better,
+  9 worse, 70 identical); equal weight per map (10 maps) +1.14. Nothing is running. The repo planner is at HEAD; the only
+  modified file in git is this log. Decision for the operator: apply pq_archive/detour_real_way_t4_2026-12-04.patch (or the
+  t1 form), and whether to run a real-game Cragmire check first.
+
+### 2026-12-04 09:53 - 11:44 Real-game check of the powerup detour rule (t4) on Cragmire
+
+Operator 09:50: "yeah run the real game check on the detour fix". Campaign detourreal_cA..cH (tools/run_flag_native.py,
+--always-confirm, 2 games, 6 workers a game, 16 seeds, same seed on both sides).
+- Setup that keeps the main tree at HEAD: the test checkout C:/Users/doug/pq_base_20261129 was moved to HEAD 6c1c87ed0 and
+  C:/Users/doug/pq_archive/detour_real_way_t4_2026-12-04.patch applied there; the driver ran from that checkout (candidate
+  arm) with --baseline-root = the main tree (baseline arm). Checked: the two trees differ only in reliability_eval.py once
+  line endings are ignored (the driver's source-diff list names every file because its keys are absolute paths).
+- RESULT, 16 Cragmire pairs: baseline 114.1, rule 128.9, +14.9 +- 5.5 a round (12 better, 4 worse); falls a round
+  0.44 -> 0.06. Pairs (baseline/rule): 122/114, 133/121, 119/134, 137/109, 103/139, 121/141, 117/144, 118/129, 109/125,
+  132/143, 121/139, 71/131, 115/103, 88/126, 108/130, 111/135. No new real Cragmire best (175 stays).
+- Journals (scratchpad d2/armrounds.py): time below z 5 a round 44 s -> 22 s; powerup-goal stretches 30.9 -> 23.4 a round
+  (33 s -> 24 s); powerups picked up 12.6 -> 11.4. The 71-point baseline round spent 106 s on the low level.
+- One pair (detourreal_cG confirmation, seed 205739861) was lost at 11:24, 35 s before its end: Windows error 1450
+  ("Insufficient system resources") in a search worker pipe on the rule side; cause not found (20 GB RAM / 41 GB commit
+  free a minute later). Folders kept as detourreal_cGfail_*; the pair was re-run with --confirm-only (88/126).
+- The sim had said +12.8 +- 4.0 on Cragmire (16 pairs) and level / identical on the other nine maps (108 pairs). No
+  real-game rounds on other maps were run.
+- State: main tree at HEAD (this log is the only modified file); the rule is NOT in the repo. The operator decides the bake.
+
+### 2026-12-04 12:46 - 13:15 Real-game sanity check of the detour rule on Duplex, TreasureBox, Fractured
+
+Operator: "do a quick sanity check on those other maps to make sure there isn't regression". Campaign detourreal_o3, same
+setup as detourreal (candidate = checkout pq_base_20261129 at HEAD + t4 patch, baseline = main tree), seeds 356281947 and
+748392015, 6 pairs (baseline/rule): Duplex 129/154, 152/162; TreasureBox 173/178, 196/191; Fractured 91/114, 108/99.
+All six: 141.5 -> 149.7, +8.2 +- 5.7 (4 better, 2 worse), no falls on either side. Two pairs a map only rule out a large
+regression. No new real bests. State unchanged: main tree at HEAD, the rule is NOT in the repo; the operator decides the bake.
+- 13:25: the rule is now in the main tree (reliability_eval.py, +25 lines: DETOUR_REAL_PATH=True, detour_leg_way, two
+  checks in pick()); same content as the file both real-game checks ran. Uncommitted; the operator commits.

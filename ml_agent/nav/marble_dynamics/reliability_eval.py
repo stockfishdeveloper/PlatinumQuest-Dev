@@ -387,6 +387,29 @@ def detour_credit(item,rest,gem):
     return min(DETOUR_SS_MAX_U,DETOUR_SS_SHARE*saved*DETOUR_WALK_U_S)
 
 
+DETOUR_REAL_PATH=True    # 2026-12-04: an opportunistic powerup detour needs a real way from the marble's floor to the item and from
+                         # the item's floor to the gem: a path in the route graph, or a chain of jumpable gaps between the two walking
+                         # components (crossings.first_hop). A leg with no path used to count as the straight line + 5 u
+                         # (terrain.dist_at's fallback), so an item on a level with no way to it or back passed the extra-walk test
+                         # (Cragmire real rounds: 7 such goals a round, picked up 21 percent of the time, the next gem a median
+                         # 12 s later against 6 s; sim: handoff log entries of 2026-12-04)
+
+
+def detour_leg_way(engine,route,a,b):
+    """A real way from point a to the route's goal b (the route is already navigated to b): the goal field is finite on a's own
+    floor, or the crossing table joins the two walking components. A point off the map is unknown and passes."""
+    t=getattr(route,'terrain',None);field=getattr(route,'field',None)
+    if field is None or not hasattr(t,'_route_node'):return True
+    j,i=t.cell_of(a[0],a[1]);c=t._route_node(j,i,a[2])
+    if c is None or bool(np.isfinite(field[c])):return True
+    cr=getattr(engine,'crossings',None)
+    if cr is None or not getattr(cr,'available',False):return False
+    try:
+        s=cr.component_at(a);g=cr.component_at(b)
+        return s is not None and g is not None and s!=g and cr.first_hop(s,g) is not None
+    except Exception:return False
+
+
 def detour_route_proven(route,item,dynamics):
     """A graph path to the item's actual pickup floor, without distance fallback.
 
@@ -445,7 +468,9 @@ def pick(engine,route,dynamics,raw,gems,current,nav,horizon,memory,brake_replies
             if np.linalg.norm(np.asarray(q)-position)>25.:continue
             if float(q[2])-float(position[2])>=DETOUR_MAX_RISE_U:continue
             qroute.navigate(q,current[:3]);rest=qroute.distance(q)
+            if DETOUR_REAL_PATH and not detour_leg_way(engine,qroute,q,current[:3]):continue
             qroute.navigate(position,q);to=qroute.distance(position)
+            if DETOUR_REAL_PATH and not detour_leg_way(engine,qroute,position,q):continue
             extra=to+rest-direct
             credit=detour_credit(item,rest,current) if DETOUR_BY_TIME else 0.
             if math.isfinite(extra) and extra<=detour+credit:detours.append((extra,item,extra-credit))
