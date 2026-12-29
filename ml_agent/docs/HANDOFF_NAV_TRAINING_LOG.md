@@ -15832,3 +15832,861 @@ All six: 141.5 -> 149.7, +8.2 +- 5.7 (4 better, 2 worse), no falls on either sid
 regression. No new real bests. State unchanged: main tree at HEAD, the rule is NOT in the repo; the operator decides the bake.
 - 13:25: the rule is now in the main tree (reliability_eval.py, +25 lines: DETOUR_REAL_PATH=True, detour_leg_way, two
   checks in pick()); same content as the file both real-game checks ran. Uncommitted; the operator commits.
+
+### 2026-12-04 14:20 - 15:00 Points per game: what the state after the current gems is worth (reading only)
+
+Operator, watching TreasureBox at 1x (round 2, 159 s left: Super Speed fired inside a group, four gems within 5 u, then a
+138 u trip with nothing in hand): the planner chases the next gems as fast as possible and does not keep the whole game in
+mind; the goal is the most points per GAME; and he does not want one rule per example. He approved a read-only study.
+Cause of the observed case in the candidate list: use plan -249.8 against -172.9 for the best ordinary plan, both with the
+first gem at reply 4; the gap is the 100 u credit per gem inside the forecast (see the 12-03 entry); nothing in the score
+values a powerup kept for the next trip beyond the 1 s use margin.
+Study (scratchpad d2/sv_extract.py, sv_table.py, sv_more.py; 238 valid real rounds since 11-04, 4002 trips, 1930 uses):
+- In hand when a new spawn appears (same map, same distance): Super Speed = first gem 1.20 +- 0.43 s sooner (about 2 s in
+  raw distance bins), group cleared 1.24 +- 0.65 s sooner, +0.75 +- 0.75 points in the next 60 s; Super Jump -0.83 +- 0.51 s;
+  Helicopter -0.67 +- 0.47 s; Blast meter full against empty: no measurable value (+0.15 +- 0.43 s).
+- 67 percent of trips start with nothing in hand, 14 percent with a Super Speed. With one in hand the kick comes before
+  the first gem on 93-100 percent of trips of 50 u or more (0-25 u: 12 percent).
+- Super Speed uses 4.5 a round: 0.89 a round (20 percent) inside a group after its first gem; those groups were cleared
+  1.7 +- 0.7 s LATER than no-use states with the same map / gems left / distances (awkward states are over-represented),
+  and 93 percent of the next trips started with nothing in hand. Super Jump inside a group 0.47 a round, Helicopter 0.17.
+- Buzzer: 29 percent of rounds end with a powerup in hand; Blast meter at 0.9+ in 23 percent.
+- Where a group is finished: the last gem is on average 60.6 u from the map's spawn places, an average gem of the group
+  59.8 u, the best gem 55.8 u: the planner's finishing place is no better than a random gem (4.7 u a group to the best).
+- 11.3 trips a round start with nothing in hand; on 3.2 of them a Super Speed item lies within 15 u at that moment.
+- In points (map average 0.56 points a second): in-group Super Speed burns ~0.6-1.0 a round; buzzer leftovers ~0.2-0.3;
+  finishing place at most ~3.5 (before the extra path inside the group); nearby pickups before leaving at most ~3.6 with
+  free detours. A Super Speed at every trip start was +6.1 +- 3.3 in the sim (12-02). Nothing built, nothing changed.
+
+### 2026-12-26 23:55 - 2026-12-27 07:55 Night: next-idea sim screens; candidate = direct gem search on gap-route approach
+
+Operator: "ok spend all night trying to improve average points. go". Sim only (full_round.py, planner COPIES via --module /
+--set / --pflag); the repo planner stayed at HEAD 5f15ccd37, nothing baked, no real-game rounds. Work folder with tools,
+job lists and results: C:/Users/doug/pq_archive/night_2026-12-26 (README-level notes in the memory file
+night-2026-12-27-gap-direct-search.md). Pairs = same map, pool and spawn seed; per-pair SD is 12-13 points; throughput
+measured at about 65 sim rounds an hour with 15 processes (commit 58 of 59.5 GB: no 16th process).
+Closed screens against HEAD (all ten maps, points a round):
+- pickup credit SV_PICK_CREDIT 100 -> 25: +2.5 +- 2.5 at 40 pairs, then +0.0 +- 1.3 at 100 pairs (41 better, 42 worse,
+  17 same; Sprawl +4.9 +- 2.9, Vortex -7.3 +- 4.1): level, closed; -> 50: +1.5 +- 3.3 (20).
+- Blast price: --blast-value-u 25: +0.6 +- 2.9 (20); --blast-floor-u 12: +1.1 +- 3.1 (12).
+- powerup detour allowance --opportunistic-powerups 8: -3.1 +- 3.1 (20; Cragmire -26, Sprawl -16); 12: -0.9 +- 3.4 (20).
+Real rounds (158 since 11-29, tools rx.py / meterval.py / blastok2.py / stall3.py / slowgems.py in the work folder):
+- a powerup in hand when a group spawns is worth about 1.5 s on that group (Super Speed -1.5 +- 0.5, Super Jump
+  -1.4 +- 0.5, Helicopter -2.0 +- 0.5; 2295 groups, map means removed); a full Blast meter is worth nothing over the whole
+  group (-0.05 +- 0.48 s). The marble holds nothing at 68 percent of spawns (Bowl 88, TreasureBox 91, KOTM 5).
+- Blast uses toward a gem with a forecast collect on time 86 percent (sim 92); 3.8 Blasts a round have no pickup forecast.
+- pickup intervals with a stall over 2 s: 1.5 a round, about 21 s excess a round (Cragmire 54, Vortex 32, Concentric 20).
+Sim traces with goal kinds (full_round_x.py; 10 rounds on 5 maps): 18.5 s a round with a gap route's run-up point as the
+goal on the four gap maps (Concentric 33.6); read episodes: a Blast jump toward the gem is dropped for the run-up point,
+or the marble waits at the run-up point while an ordinary Blast jump to the gem exists.
+Candidate (test copy frozen/reliability_eval_gapd2.py; patch against HEAD:
+C:/Users/doug/pq_archive/gap_direct_search_v2_2026-12-27.patch, +48 lines in reliability_eval.py): while a gap route sends
+the marble to its run-up point, and when its cross phase finds no landing plan, the gem itself is searched with the
+ordinary families (crossing off); a plan that forecasts the pickup is taken. The climb approach has the same since 11-03.
+v1 ran that search first on the shared decision deadline (the run-up search was cut short: 15 s standing with a put-off
+Blast jump in one Concentric round); v2 caps a fresh try at 0.8 s and gives the main search its full time back.
+v2 against HEAD, final at 07:55: 102 pairs on the six gap maps (seeds 5-12 explore, 5-8 confirm, then fresh sets explore
+13,14 and confirm 9,10; TreasureBox also explore 15,16 and confirm 11,12): +1.59 +- 1.02 (40 better, 35 worse, 27 same).
+Concentric +6.6 +- 2.5 (16 pairs, 10 better, 6 worse; the first 12 pairs read +10.1 +- 2.7, the 4 fresh pairs -3.8 +- 1.5),
+Cragmire +3.9 +- 3.1 (16), Fractured +1.3 +- 2.5 (16), Vortex -0.1 +- 2.3 (16), TreasureBox -0.2 +- 2.3 (22), Duplex
+-1.3 +- 1.7 (16). The five other gap maps together +0.65 +- 1.09 (86 pairs). KOTM and Bowl identical (2 pairs each); Cube
+and Sprawl not run with v2 (v1: +1.5 and +0.8 on 4 pairs each, a few rounds differ). Ten-map estimate about +1.0 a round.
+About +5 percent physics steps a round. No Traceback in any log.
+Reading: a small plus (1.5 se on the gap maps), carried by Concentric and Cragmire, not a clear gain; the early
+Concentric +10 shrank on fresh seeds, as early leads did all night (credit 25: +6.6 at 9 pairs, +2.5 at 40, 0.0 at 100).
+TreasureBox at 12 pairs read -4.4 +- 3.5 with the minus in in-group time; 10 more pairs brought it to level. One read
+round (explore seed 7) spent 18.6 s on a raised gem that HEAD took in 2.6 s with the wall climb: after the rule changed
+the pickup order inside the pit the marble ended against the wall under the gem and the climb's own plans stood there
+until the rescue respawn (goal kind unresolved_destination, the known standing class; the direct search was not the plan
+in use). A v3 with a time limit on direct plans whose forecast pickup is overdue (frozen/reliability_eval_gapd3.py)
+replayed that round identically and was stopped after its check.
+Sim fact found on the way: a round's course depends on its place in the process (the second round of a job differs from
+the same seed run first), so pairs need the same job layout in both arms (they had it).
+Pair counting: permap2.py (pairs within one out/ directory = same job layout). Not run: use margin 0.5 / 2 s, credit 10,
+stall rule 2.5 s (queued, dropped: 10 pairs cannot resolve it).
+State: repo planner untouched (git status: this log only); the gap rule is a patch in pq_archive, not in the repo; the
+operator decides whether it gets a real-game check (Concentric, as for the detour rule) or stays archived.
+
+### 2026-12-27 13:30 - (in progress) Day: autonomous points work (operator: "work continuously on your own to improve average points")
+Work folder C:/Users/doug/pq_archive/day_2026-12-27 (tools, frozen/ planner copies, out/). Repo planner untouched; every
+arm is a copy loaded with full_round.py --module or a wrapper harness. Pairs against the night baselines (same seeds, same
+job layout), counted with permap2.py.
+Two defects found by reading rounds, both general (no map names in either fix):
+1. Orphan map cells. geometry_route.walking_terrain() drops every walk edge whose swept-sphere check between cell centres
+   fails; a cell whose centre is within a marble radius of a wall or pad side loses all its edges and becomes a one-node
+   walking component. Counts: Duplex 3112 of 16996 nodes (33 of 233 gem spawn points), TreasureBox 1240, Fractured 581,
+   Bowl 532, Concentric 429, Cube 411, Cragmire 232, Vortex 91, Sprawl 0, KOTM 0. On Duplex the map sits on the same 1 u
+   grid as the cells: the sphere (lifted .001) touches the top edge of the slab's own side face (contact at lift .001,
+   none at .01); the same artifact removes gap-link launches at those rims (Duplex gap edges 662 -> 2406 with a .01 lift).
+   A marble on such a cell is "on another island": a fake crossing to the cell 1 u away is staged, its run-up point counts
+   as reached within 0.55 u (gem_demo's proximity proxy for a goal that is no gem, trace value pk 0), every plan ties and
+   the marble dithers until the 8 s rescue. Duplex baseline: 63 s a round in such loops; 4 s with the repair.
+   Test form: repair.py (a clear stand-in point inside the cell, the source graph's edges re-checked from it, components
+   recomputed), harness full_round_r.py.
+2. Fast plans thrown away for an unsettled END. search.assess rejects a plan (no_supported_continuation) unless its last
+   four states sit within 0.10 u of floor; a fixed 3 s plan whose last reply is a low bounce after a 2 u drop is lost and
+   a slow way around wins. In an 80 s sample the baseline had NO valid plan in 197 of 707 trip searches on Vortex and 336
+   of 622 on Cragmire (the actor or a hold then takes over). Test copy frozen/search_h2.py: LOW_HOP (the end may be a hop
+   whose free flight lands on floor within 0.4 s, speed limit unchanged) and PREFIX_RESCUE (the cheapest rejected travel
+   plans are cut back to their longest settled prefix and judged again; the braking backup check still applies). With it:
+   Vortex 0, Cragmire 66 searches without a valid plan; trip decisions where a rejected plan was 1 s+ better: Duplex
+   18.9 -> 0.6 percent, TreasureBox 16.8 -> 3.0.
+Batch 1 (15:59 - 17:23, explore seeds 5-8, 2 rounds a job):
+  hp1  = search_h2 alone:     +5.97 +- 2.24 a round, 40 pairs (10 maps), 24 better / 12 worse. Cube +24.0, Vortex +17.3,
+         Duplex +12.3, Concentric +10.5, TreasureBox +8.0, KOTM -0.3, Bowl -1.5, Cragmire -1.8, Sprawl -4.3 +- 9.1,
+         Fractured -4.5.
+  rep1 = cell repair alone:   +3.16 +- 2.80, 32 pairs (8 maps; Sprawl and KOTM have nothing to repair), 13 / 11.
+  rhp1 = both:                +8.72 +- 2.64, 32 pairs, 21 / 8.
+Reading at 17:30: a lead, not yet a claim (leads under ~60 pairs shrank all last night). Extension running: rhp1 on the
+eight maps for explore 9-12 and confirm 5-8 (plus hp1 on Sprawl and KOTM), then Duplex with the .01 lift (rl1, rlhp1),
+roll-off links (rd1, rdhp1: droplinks.py adds the gap edges a plain roll clears to the route graph), four search-rule
+arms (hf1 = FAST_SUPPORTED on, hp2 = hop 0.8 s, hl1 / hx1 = each end rule alone) and the spawn-value gap field (v1).
+Round-time ledgers from the 120 baseline rounds (tools stallsim / spellexit / phantom / longgaps / trapsim / tripsim):
+slow spells (net move < 4 u in 2 s) Cragmire 61 s a round, Concentric 34, Vortex 33, Duplex 20, TreasureBox 20; standing
+at a crossing's run-up point with no landing plan ~4 percent of the round on Concentric and Vortex (waiting for the Blast
+only 0.3 percent); trap floor (no route to any spawn point) Cragmire 16 s a round, others 2-6 s; reversed trip starts on
+Sprawl already turn at ~11 u/s2 (no gain there).
+Extension read 18:35 (fresh seeds: explore 9-12, confirm 5-8):
+  rhp1 = +4.19 +- 1.42 a round on 96 pairs (8 maps), 54 better / 31 worse: TreasureBox +10.0, Concentric +7.8, Vortex +7.3,
+         Cube +3.4, Duplex +3.3, Fractured +1.1, Bowl +0.5, Cragmire +0.1. By seed set: +4.6, +12.9, +5.8, +1.6, +2.6, -2.4.
+         The first 32 pairs said +8.7 and the 64 fresh pairs about +2: the honest size is about +4 on these eight maps.
+  hp1 on Sprawl +0.7 +- 4.2 and KOTM +0.7 +- 1.1 (12 pairs each): level there.
+Three more route-map defects found in the evening (all general, test copies only):
+3. Route distance lookup. terrain.dist_at (and its C port, controllers.inc) answers "straight line + 5 u" when the marble's
+   own route node has no finite field value (a node cut off by the clearance pruning: the lower sliver of a cell on a block
+   wall, a fringe cell). That is 20-50 u below the true distance, so the wall foot attracts the marble (Cragmire: 7-15 s
+   standing in a block corner until the rescue). The same nearest-level choice in crossings.component_at / node_near and
+   gap_links.node_near reads a marble on the floor beside a small pad as standing ON the pad and stages a hop that cannot
+   start. Test form: lookup_l1.py + a patched copy of the compiled lookup (native_l1/, DLL marble_sim_l6.dll, mode switch
+   ms_set_route_mode; mode 0 reproduced the baseline trace line for line), loaded by --module lhook7=...
+4. Links cut at convex bends. walking_terrain() sweeps a marble-size sphere along the straight chord between two cell
+   centres; where a ramp meets a deck the chord passes under the bend and touches the deck's side face hidden under the
+   ramp, so ramp top and deck lose their link both ways. Concentric: a gem 3 u up a ramp read as 100 u away, a 6 u gap jump
+   was staged instead, 7 s lost. Test form surface_follow.py (hook fhook1): each removed link is re-checked along the real
+   floor (ray down every 0.125 u, sphere centre along the floor normal, every piece swept, no step above 0.12 u). Route
+   distances to 40 sample goals get 3+ u shorter for 10.5 percent of nodes on Concentric and 14.7 percent on Cragmire, under
+   0.3 percent on the other eight maps. Audit against straight rolls (probe19.py: pairs up to 6 u apart whose straight line
+   is continuous clear floor, route distance above 1.5 L + 3): Concentric 3.7 percent wrong by 36 u on average -> 2.6
+   percent by 6 u; Cragmire 7.2 percent by 23 u -> 5.3 percent by 14 u; what remains is pricing (item 5), not missing links.
+5. Lip pricing. terrain._build_graph prices every walk edge touching a cell beside a drop at 2.0 x its length (EDGE_COST,
+   from the training era). The planner reads route distance as time (11 u/s): on Vortex and Cragmire a third of all edges
+   are doubled, so walking a walkway reads twice as slow as it is. Test form lip_cost.py (hook ehook1): multiplier 1.0.
+Queue 18:50: l7 (lookup fix alone), rhl7 (repair + search_h2 + lookup fix) on 10 maps x 2 seed sets; then f1 (bend links
+alone) and rhlf (everything) on Concentric + Cragmire x 6 seed sets; e1 (lip price 1.0) on 10 maps x 2; then the older arms.
+Results 19:40 (pairs against the night baselines, same seeds):
+- l7 (lookup fix alone): +5.6 +- 2.5 on 39 pairs, 21 better / 10 worse (it read +9.4 at 32 pairs). Cragmire +23.5, Duplex
+  +15.5, Cube +9.3, Concentric +8.8, TreasureBox +6.3, Vortex +6.3, KOTM +0.8, Fractured -2.3, Bowl -4.0 (3), Sprawl -10.5
+  +- 11.2 (4 pairs: +7, -39, +8, -18).
+- rhl7 (repair + plan-end rules + lookup fix): +5.6 +- 2.4 on 39 pairs, 23 better / 11 worse. On the 31 rounds that have
+  all four arms: repair + plan-end rules +9.3, lookup fix alone +8.3, all three +7.2; all three against repair + plan-end
+  rules -2.1 +- 2.9. The fixes overlap (they remove the same losses: fake crossings from cut-off cells); they do not add.
+- Lip price 1.0 smoke (Vortex, 40 s): 7 points against 13, three falls under the actor fall-back (it follows the route
+  field, which then hugs edges). Arm cut to 5 maps x 2.
+- Crossing recorder (full_round_g.py, full stack): Concentric 25 gap episodes in a round, 12 landed (36 s), 13 not (9 s).
+  On Vortex the recorder files successful landings as "dropped" (a 7.9 s episode was a clean run-up, jump and landing):
+  its "not landed" seconds there are not a loss figure.
+- Round time by trip type (tripstats.py, 40 baseline rounds): gems inside a group (under 8 u apart) 63 s a round, 1.0 s a
+  gem; 8-25 u trips 59 s; longer trips 111 s (8.2 s each, 11.8 u/s along the path, path 1.38 x the straight line).
+- Hard gems (hardgems.py: 8+ s since the last pickup although that gem was within 25 u): 5-7 s a round in every arm.
+  Worst repeats: Concentric (-5.6, -0.1, 6.6), a gem 4.5 u above the floor, last of its group; the Blast had just been
+  spent on a lower gem, the recharge plan waits for a FULL meter (35 percent would do), and the 8 s stuck rescue fired
+  0.4 s before a forecast pickup (30 s and two rescues for one gem). Cragmire (-34, 0, 10), a 5-point gem on a platform
+  under the bridge: 7 of 12 rounds, 12-26 s each; the route map holds one link onto it (a 12 u Blast jump), the planner
+  walks 60 u round and drops on it from the terrace above.
+- Stuck rescues: 24 in 120 baseline rounds, 7 of them with a pickup forecast in flight; under 0.5 s a round in all.
+Production form (candidate checkout C:/Users/doug/pq_cand_20261227, a git worktree of 5f15ccd37; repo untouched): the whole
+stack written as it would be adopted, 10 files, +601 lines: search.py (plan-end rules), geometry_route.py (wall-cell repair
+and bend links inside walking_terrain), terrain.py / routing.py / crossings.py / gap_links.py and the compiled planner
+(controllers.inc, marble_sim.cpp, ABI 15; marble_sim.py, route_native.py) for the lookup fix. Checks: route graphs equal
+to the test form on all 10 maps; Python and compiled lookups equal on 3,474 dist_at and 251 visible-node calls (Concentric,
+Cragmire, Sprawl); with the Python fall-back paths set as in the test form the round trace equals the test form's for 624
+decisions; unit tests 70 of 70. Its DLL is built to pq_archive/day_2026-12-27/prod/dll (the shared DLL is untouched).
+Patch: pq_archive/day_2026-12-27/prod/candidate_stack_2026-12-27.patch (applies clean to HEAD, checked with --check).
+Visible-node rule, side effect found 19:35 (prod/visaudit.py): in the air beside a higher floor (2.8 percent of lookups on
+Sprawl, 3.3 on Bowl) the marble reads that floor's distance, 3+ u above its own in a quarter of those cases. Variant v2
+(own node stays unless the neighbour is cheaper; prod/v2src, prod/dll_v2, prod/vis2hook.py), equal Python / compiled.
+Queue 19:42 (chainN2.sh, 14 slots): p1 = candidate checkout on 10 maps x 6 seed sets (60 jobs); p4 = rule v2 (Sprawl +
+Bowl x 6, other maps x 2); p3 = rule off (Sprawl + Bowl x 6); then f1, e1 and the older arms. Read: permap2.py p1.
+Evening, 20:00 - 22:00 (candidate p1 = the production-form stack; sims stopped 21:02 - 21:58 on the operator's word, he
+needed the PC; resumed on his word):
+- p1 against the night baselines at the stop: +5.6 +- 1.3 a round on 98 pairs, 59 better / 21 worse / 18 same (includes the
+  partial rounds of the jobs stopped at 21:02). Cragmire, Vortex, Cube, Duplex about +11 each, Fractured +4, Concentric +3,
+  TreasureBox +2, Bowl and KOTM level, Sprawl -7 +- 7 (5 pairs).
+- Human demos against the route map (humanlegs.py, legcmp.py, tripcmp.py): legs inside a gem group are level with the human;
+  the gap is all in the 40+ u legs (Duplex human 5.97 s a leg vs planner 9.26, Bowl 8.83 vs 12.56, Vortex 6.17 vs 13.88).
+  The human's path is 1.08-1.16 x the straight line, the route map's 1.3-1.4 x; half to two thirds of the human's leg is in
+  the air (roll-offs, small hops up, powerup flights).
+6. No way down over a wall-face cell. A deck edge whose neighbour cell holds no walk level (the cell is the wall face) has no
+   down link; gap links see no void there (a floor lies below). Test form droplinks2.py drop_links2 (hook prod/drophook.py,
+   arm d2): from every walk node, 16 headings, over cells without a level up to 4 u to the first level 0.6-6 u below, free-
+   fall arc checked with the clearance sphere. Links: Duplex 2216, TreasureBox 3563, Sprawl 1737, Fractured 1507, Cragmire
+   1386, Vortex 1038, Cube 894, Bowl 753, Concentric 630, KOTM 14. Route length of the planner's own long legs: Duplex -100 u
+   a round (1.37 -> 1.28 x straight), Sprawl -69, TreasureBox -46. Hop-up links (up_links, hook prod/uphook.py, arm u2):
+   rise 0.25-1.0 u within 3 u, jump arc checked; with them Duplex -104, Sprawl -92, TreasureBox -67.
+7. A gap crossing is not ended at touchdown (general; also in the repo code). crossings.stage keeps an active gap crossing in
+   its cross phase until the marble is GAP_COMMIT_PAST_U (1.5 u) beyond the far edge. A Blast jump up onto a raised platform
+   lands slowly just past the edge and stops inside that zone; in the cross phase only run-and-jump plans are searched, a
+   marble already across has none, and the no-plan fallback (reliability_eval.pick, "go to the run-up point this decision")
+   sends it back down to the launch side. Concentric gem (26, -14, 4): the marble stood 0.9 u from the gem, went back down,
+   jumped up again, rolled off again, then the 8 s rescue; 8 of 25 pickups of that gem cost 11 s each (loss ledger tools
+   ledger.py / hardgems2.py / slowgem.py; decision print prod/dbghook.py). Test form prod/landhook.py (arm x1): past the far
+   edge (0.6 u before the landing cell's centre) and standing on a floor -> the crossing is released and the goal is staged
+   afresh. Smoke, Concentric seed 10, 45 s: 21 points against 10.
+8. No way DOWN a step between neighbouring cells (general; also in the repo code). walking_terrain checks each walk edge with
+   one swept sphere along the straight chord between the two cell centres and keeps or removes BOTH directions on that one
+   result; across a riser the chord clips the step's upper corner, so the way down is removed with the way up. Sprawl's
+   tower near (-26, 17) is a stair of 0.25 u treads: a gem 2 u away on the same top read as 55 u away (off the tower, round
+   and up again); the planner staged a roll-off and spent 50 s and three rescues getting back up (p1 148 against 177: the
+   whole Sprawl loss of that pair). Test form steplinks.py step_down_links (hook prod/stephook.py, arm s1): every removed
+   edge whose target is 0.05-6 u lower is re-checked along the roll-off path (level to above the lower cell, then straight
+   down) and restored one way in the walking and route graphs; components recomputed. Restored links: TreasureBox 6801,
+   Sprawl 5128, Cragmire 3057, Duplex 2333, Fractured 1970, Vortex 1853, Concentric 1396, Cube 1258, Bowl 960, KOTM 286.
+   The tower route: 55 u -> 4.2 u. Route length of the planner's own legs (routegain.py STEP=1): long legs Duplex -98 u a
+   round, Sprawl -51; 3-40 u legs TreasureBox -111, Duplex -78, Sprawl -71.
+- Not fixed: Cragmire (-34, 0, 10): the walk route climbs two 1 u steps near (-19, 15, 10); searches overrun their budget on
+  every decision there (about 10 s of kept plans) until the Blast is back. Gap links with a .01 clearance lift (Duplex jump
+  edges 269 -> 1412) overload the search (12 budget overruns and a fall in 40 s): dropped. More gap-run speeds: no change.
+Queue 21:58 (chainR.sh, governed runner onejob_g.sh: at most 15 sims; 15 candidate sims hold 59.5 of 65 GB commit, so no
+extra sim alongside): p1 remainder, then per seed set (explore 5-10, confirm 5-6) x1 = touchdown release, s1 = step-down
+links, xs = both, then d2 / u2; 207 jobs. Read with permap2.py against p1 on the same rounds.
+Night, 22:00 - 22:20 (read-only study + one more test hook; batch running):
+- Candidate (p1) vs HEAD in sim, 95 complete pairs: +5.42 +- 1.32 (57 better / 20 worse / 18 same).
+- Human vs candidate on short legs (< 15 u): Concentric about 6.5 s a minute behind the human, TreasureBox about 4, Duplex level.
+- Defect 9, no deck-to-deck jump links (general): gap links start only from terrain.edge nodes (drop of MORE than 2.0 u) and call a
+  stretch a gap only when no level lies within [-6, +3] u of the launch. Concentric's rings stand exactly 2.0 u over the floor, so the
+  route always goes down and back up (a Blast each time); the human jumps ring to ring (demo_20261021_084144: 50 of 133 flights are
+  shortcuts missing from the route map, route longer by 951 u). Test hook day_2026-12-27/prod/deckhook.py: launch from any node where
+  the deck ends, landing = first level from 1.0 below to 3 above the launch past a lower floor, gap 1-14 u, every existing landing /
+  run-up / speed / meter / arc check kept. Concentric +754 plain-jump links; human flights missing from the map 50 -> 32 (951 -> 545 u).
+  Arm xk (candidate + touchdown release + step-down links + deck links): first two jobs queued 22:19, no result yet.
+- Arms x1 / s1 / xs vs the candidate at 22:16: +6.0 / +9.4 / +12.8 on 4-5 pairs each (too few to judge).
+
+Night, 22:20 - 23:03:
+- Arms vs the candidate (p1) at 22:50: touchdown release alone (x1) +0.19 +- 3.45 (16 pairs); step-down links alone (s1)
+  +6.79 +- 2.88 (14); both (xs) +8.57 +- 3.29 (14 pairs, 9 better / 3 worse). Candidate vs HEAD: +5.58 +- 1.24 (103 pairs).
+- Production form of both fixes written into a SECOND checkout, C:/Users/doug/pq_cand2_20261227 (worktree of 5f15ccd37 +
+  the candidate patch + day_2026-12-27/prod/mk_xs.py; same junctions as the first, never rm -r there): crossings.py
+  GAP_LANDED_BACK_U (release of a gap crossing at touchdown, in stage()), geometry_route.py STEP_DOWN_LINKS /
+  restore_step_down_links (called in walking_terrain after the bend links). Route graph, walking graph, components and climb
+  edges are identical to the tested hook form on all 10 maps (prod/eq2_ref.py + prod/eq2.py, out/eq2.log). Same-seed round
+  equality with arm xs: two jobs running (label q1).
+- Deck-to-deck links, first rounds (v1): no gain yet (xk vs xs -1.0 on 8 rounds, single rounds swing +-15). The jumps do fly on
+  Concentric (ring-to-ring leg (30,-23,4) -> (25,-13,4): 1.1 s run, was 5-21 s). On Cragmire a deck link over a rock pit cost 7 s;
+  two causes found with a debug round: (a) Crossings._inside picks the landing goal by plan-view distance only and took a cell
+  3 u up a rock face (fix hook prod/insidehook.py: same level only); (b) search's far-side test counts a forecast that ends up
+  to 1.5 u below the landing as landed, so a run ending in the pit passes (not fixed yet). Deck links v2 (prod/deckhook2.py):
+  only over a pit at least 1.5 u deep. Arm xb (x1 + s1 + deck v2 + arc-speed links + landing-goal fix): 9 jobs running.
+- Arc-speed links (prod/archook.py): gap_links checks every flight arc at 11 u/s with the smallest Blast; a short hop up onto a
+  raised landing is still rising there and clips the landing's edge, so it gets no link (Cragmire gem (-34, 0, 10): route 60 u,
+  7-19 s for an 11 u leg). Re-check at the speed the search really flies (needed speed + 1 / + 2.5): Cragmire +23 links,
+  Concentric +76, Duplex +125, Vortex +187; that gem's route 60 -> 24.8 u.
+- Size of the deck + arc links on the xs rounds' own legs (routegain.py): about 100 u of route a round on Concentric, Cragmire
+  and Sprawl, ~0 on TreasureBox: at most about +2 points on the ten-map average if every jump is flown well.
+- Other human recordings vs the route map (flights the map lacks): TreasureBox 30 -> 17 with step-down, deck, roll-off and
+  hop-up links; Vortex 16 -> 14; Duplex 10 -> 8. A deeper roll-off limit (7.5 u) explains one more flight: dropped.
+- Queue: x1 / s1 jobs of seed sets c56 and e910 skipped (lock dirs, skipped_x1s1_locks.txt) to free slots; xs keeps all sets.
+  Priority runner onejob_p.sh (slot reservation) for test arms inside the same 15-sim cap.
+- Plan: when the same-seed equality passes, real-game check of HEAD vs the second checkout (no sims alongside).
+
+Night, 23:03 - 23:25:
+- Operator 23:20: fault hunting may go on, but a gain has to be PROVEN in the real game, a sim result is a lead; when the
+  faults dry up, move to entirely new ideas; work all night.
+- Arms vs the candidate (p1) at 23:07: both fixes (xs) +7.55 +- 2.36 (20 pairs, 13 better / 4 worse / 3 same); step-down
+  links alone (s1) +6.35 +- 2.24 (20); touchdown release alone (x1) +0.95 +- 2.79 (20; Concentric +11.3 on 4 of 4,
+  CubeIsle -20.5 on 2).
+- Second checkout (production form): unit tests 70 passed (test_search 54 + nav/test_replay 16, same as the first
+  checkout); same-seed rounds equal to arm xs: Concentric seeds 5 and 6 identical (points, pickup lists, fallbacks),
+  Sprawl seed 5 identical, seed 6 running. Patch: day_2026-12-27/prod/candidate_stack_v2_2026-12-27.patch.
+- Deck-to-deck links: still level (arm xb -1.75 +- 3.6 on 4 rounds). Third cause on Cragmire: the far-side test has no
+  lane check, a forecast that touched a ramp 3 u beside the lane passed (prod/decklandhook2.py adds it; one debug round,
+  not judged). Parked until the real-game check is done.
+- No-progress ledger from the xs traces (day_2026-12-27/noprog.py, hindsight target = the next pickup's place): 18 s a
+  round in episodes of 2.5 s+ (near and level 7.8, far 6.9, gem above 3.3). Worst: CubeIsle seed 6, three falls in a row
+  at one island, 29 s.
+- Falls after a fallback streak (fbfalls.py, 100 candidate rounds): CubeIsle 1.1 a round (all of its falls), Vortex 0.9
+  of 1.0; about 13 s a round lost on each of the two maps, ~0 elsewhere. Cause confirmed with a passive hook
+  (prod/budgethook.py): every overrun is _search -> choose_resource after pick() found no plan (the 11-28 / 12-01
+  finding: gem at an edge, every pickup plan fails its gates; BUDGET_SAFE_HOLD + pickup-stop was -5.3 then). Open.
+- Human Vortex recording vs the route map (humanlegs.py): long trips 6.0 s for 74 u straight, 68 percent of the time in
+  the air, single flights of 40-75 u at 16-25 u/s; the planner's trips run 5-11 u/s on the walking route. Lead for a new
+  capability (long flight links), not started.
+- Sim batch drained at 23:21 (queued jobs skipped by lock dirs: skipped_2310_locks.txt, skipped_2321_locks.txt) for the
+  real-game campaign HEAD vs the second checkout.
+
+Night, 23:25 - 00:30 (12-28):
+- Real-game smoke (Concentric, HEAD vs the second checkout): 91 vs 124; the driver stopped on its GO check. Cause: the
+  first observation after GO already carries each arm's own first move, and the two arms (different route maps) chose
+  different first moves; layout and initial state equal, GO at the same decision (23, 1472 ms). Test-only driver copy
+  in the second checkout (tools/run_flag_native_go.py: GO = same decision index + clock offset + marble at the start
+  point); kept out of the patch.
+- REAL-GAME CAMPAIGN s2x_A started 23:43 (HEAD vs stack v2, 10 maps x 2 seeds, equal load). First seed so far, HEAD /
+  candidate, audits ok: KOTM 162 / 158, Sprawl 197 / 182, CubeIsle 139 / 144, Duplex 125 / 154, Fractured 108 / 125,
+  Cragmire 145 / 162, Vortex 98 / 128, TreasureBox 167 / 175 (8 pairs, mean about +10.9). 12 pairs to come.
+- Where the time goes in the xs sim rounds (20 rounds): inside a group 68.5 s a round, medium trips 55.6 s, long trips
+  110.5 s (15.1 trips of 7.3 s, 70 u straight, path speed 12.5 u/s; Bowl 18.5, other maps 9-13).
+- NEW IDEA, trip headroom measured: exact-physics search over full-stick segments (rolling + jumps, no powerup, no
+  Blast; day_2026-12-27/trip/trip_opt3.py) for the same Duplex trips the planner drove. One gem: 4.83 vs 5.82 s and
+  6.85 vs 9.28 s. Trip gem + the planner's next gem: 4.90 vs 6.91 s, 8.21 vs 10.50 s, 8.46 vs 8.38 s (the planner
+  used a powerup on the last). The search holds 20-21 u/s where the planner holds 15-16, corners at 13 u/s (planner
+  7), arrives at speed, and jumps two 4 u voids on the low floor where the planner climbs a ramp at 8 u/s. Path
+  lengths about equal. So long trips have 20-29 percent of time in them without any powerup.
+- NEW CAPABILITY in work (not in the repo): offline motion model per map (day_2026-12-27/kmodel/). Built once per map
+  from the compiled exact sim: ground states (1 u cell, 0.5 u height, 8 headings, 4 u/s speed bands) x full-stick
+  actions (roll / jump, 16 headings) -> next ground state + seconds + gems touched. A shortest-time field per gem
+  spawn point then gives, for any marble state, the time to that gem and the best move. Planner hook (kmodel/khook.py,
+  loaded with --module, never run yet): trip pricing uses the model time for the first leg, a "book" candidate follows
+  the model's best move, the settled-end gate accepts a fast plan end when the model has a way on from it. Lobby-valid:
+  built from the map alone, no spawn order, no seed. Duplex build running (one idle-priority process beside the
+  campaign): 100000 of ~317000 states at 00:27.
+
+Night, 00:30 - 01:35 (12-28):
+- REAL-GAME CAMPAIGN s2x_A DONE 01:32 (HEAD 5f15ccd37 in the main tree vs candidate stack v2 in the second checkout; 10 maps
+  x 2 seeds, 2 games at a time, 6 workers a game, ports swapped between the seeds; every audit ok):
+  HEAD 143.1 -> candidate 149.85, +6.75 +- 3.07 (20 pairs, 13 better / 6 worse / 1 equal; approximate 95 percent interval
+  +0.7 .. +12.8). Seed 482915637: +8.8 +- 4.6; seed 905164728: +4.7 +- 4.2.
+  Per map (mean of 2, HEAD / candidate): Cragmire 134.5 / 156.5 (+22), Vortex 106.5 / 125 (+18.5), Duplex 145.5 / 160
+  (+14.5), Fractured 116.5 / 127.5 (+11), Concentric 119 / 129 (+10), Bowl 133 / 139 (+6), CubeIsle 144 / 145 (+1),
+  KOTM 162 / 158 (-4, the same two scores on both seeds), Sprawl 185.5 / 181 (-4.5), TreasureBox 184.5 / 177.5 (-7; one
+  round 202 vs 180).
+  Reading: the sim said about +12 for the whole stack (p1 +5.6, the two later fixes +7 over p1); the real game shows
+  about half of that, positive at 2.2 standard errors. A second campaign (seeds B) would tighten it; not run yet.
+- NEW REAL BEST Concentric 143 (was 133), candidate arm, seed 905164728. docs/BEST_REAL_SCORES_2026-12-28.csv written
+  (the row says the candidate is NOT in the repo). The Google Sheet connector is disconnected: the Sheet is NOT updated.
+- Motion model: the first Duplex build was stopped by me at 00:29 (its memory grew, system commit 61.5 of 63.2 GB beside
+  the campaign) and restarted with compact storage; the map has far more ground states than estimated (640000 expanded
+  of 848000 found at 01:32). Multi-process builder written (kmodel/kmodel_build_mp.py: parent keeps the state table,
+  workers run the physics; same result as the single-process order by construction); 16 workers started on Duplex 01:33.
+  Reader now drops doomed states (every sampled action leaves the map, and states that only lead to those), so a
+  time-to-go is finite only along chains that stay on the map. Run-time form: two memory-mapped tables per map (time
+  and best move per gem spawn point x state; kmodel/kpack.py).
+
+Night, 01:35 - 02:20 (12-28):
+- Motion models built with the multi-process builder: Duplex 1.52 M states / 21.5 M transitions (14 min, 16 workers; equal to
+  the single-process order on the first 30000 states), Vortex 0.43 M, Cragmire 0.20 M, Fractured 0.28 M, Concentric 0.52 M,
+  CubeIsle 0.71 M; TreasureBox, KOTM, Bowl, Sprawl in the queue.
+- HONEST RESULT on the table itself: it is NOT drivable. Its time-to-go is too optimistic (4.26 / 5.06 / 5.44 s vs 4.62 /
+  7.04 / 6.86 s for the exact search) and following its best move in the exact physics fell off the map on 3 of 3 trips,
+  with or without an exact one-step look-ahead. Cause: a table cell stands for a 4 u/s speed band and a 45 degree heading
+  band; a chain of cells accelerates, brakes and turns faster than a marble can.
+- What works: the table as the GUIDE of an exact forward search from the marble's true state (every plan found is exactly
+  drivable). Offline (kmodel/trip_k.py): trip 1 4.51 s after 67 search steps (0.4 s of compute) vs 4.62 s for the earlier
+  40000-step search and 5.82 s for the planner; trip 2 5.97 s (first answer 6.88 s after 143 steps) vs 7.04 s and 9.28 s;
+  trip 3 no answer in 3000 steps (a climb to the upper deck; the planner used a powerup there).
+- Planner hook kmodel/triphook.py (loaded with --module; not in the repo): candidate 'trip' = the search's plan as a reply
+  list, built with the planner's own reply timing (nav.native ms_reply), so the planner's forecast of it is exact; a pickup
+  counts only when braking after it stays on the map; arrival faster than 14 u/s is charged; while the marble is on the
+  plan the rest is offered again without a new search. Gates, backups and cost judge it like every other candidate.
+  In the sim the search time is NOT charged to the planning budget (headroom test; a real-time form needs the search in a
+  worker over several decisions plus plan tracking).
+- First smokes (Duplex seed 5, first 60 s): two faults of mine found from the debug log and fixed (an early exit stopped
+  the re-offer of a followed plan; time-only search arrived at 33 u/s). After the fixes the first long trips took 4.74 s vs
+  5.82 s and 8.45 s vs 9.28 s; some searches still fail or give poor plans (one trip 6.4 s after two failed searches);
+  38 vs 37 points at 60 s. Full Duplex rounds (2 seeds, search budgets 600 and 2500) running since 02:12.
+
+Night, 02:20 - 03:00 (12-28):
+- Full Duplex rounds with the trip candidate (sim, explore seeds 5 / 6, vs the candidate stack 163 / 137): search budget
+  600: 169 / 171; budget 2500: 181 / 172. Long trips 6.24 s vs 7.08 s.
+- Same hook on the other maps with models (budget 600, + a position-keyed tracking candidate), candidate - stack, two
+  rounds each: Vortex -2 / +7, Cragmire +10 / -12, Fractured +8 / -8, Concentric -21 / -1, CubeIsle +2 / +3, KOTM -1 / +2.
+  About -1 a round: NOT a gain there.
+- Why (from the hook's counters): on the gap maps the search's plans take about twice the model's time (Concentric 1.77x,
+  Cube 2.4x, Fractured 2.1x; Duplex 1.2-1.3x), so they are weak plans, and the planner still takes them: a forecast long
+  enough to hold the pickup earns the spawn-value pickup credit (100 u = 12.5 s) however slow it is. The standard
+  candidates are forecast over 48 replies and cannot earn it on a long trip.
+- Two fixes built (kmodel/triphook3.py, both general, no map names): a quality guard (a plan is offered only within 1.5x
+  the model's time) and a fair-credit rule (a trip plan whose pickup lies beyond reply 48 gives the credit back and
+  competes on time). Arms g600 / g150 / gt / f1 queued on the 7 maps with models (explore + confirm seeds 5 / 6).
+- Compute, measured: half of the search time was Python pointer conversion. kmodel/tripcore.py takes the addresses once:
+  same plans, 4x faster (about 0.7 ms a search step on the loaded PC; 600 steps = 0.4 s once per trip start).
+- Dead end recorded: starting the search from the state the planner forecasts 5 decisions ahead (so that a side process
+  could do the work) fails, because the planner re-plans every decision: the forecast start was reached in 1 of 8 jobs
+  (kmodel/triphook2.py, smoke d1: 34 vs 37 points at 60 s). The search has to start from the true state of the decision.
+- Real-game facts read from the bench: the planner gets 172 ms a decision with 8 candidate workers and the game waits for
+  the reply; the sim's budget is 2 s of virtual time. The trip search's time is not charged in the sim yet.
+- Models: Duplex run-time tables done 02:42; Bowl (0.9 M+ states) and Sprawl building with 5 workers from 02:54.
+
+Night, 03:00 - 03:55 (12-28):
+- Trip candidate, sim arms vs the candidate stack (explore / confirm seeds 5 / 6, points difference a round): first form
+  (no guard, 22 rounds) +2.6 +- 2.3; with the quality guard, search budget 150 steps and a re-search every 6 decisions
+  (arms g150 / gt, 13 rounds): Duplex +16 +35 -1 +22, Vortex +9 +14, Cragmire -14 +2 +18 -5, Concentric +5 0, Cube -2 =
+  about +7.6 a round. Budget 600 with the guard on four maps: -1.7 +- 3.5 (6 rounds). Single sim rounds are noisy (the same
+  Cragmire round -14 in one arm, +18 in another). The Concentric losses are the known hard centre gem (a 16-19 s gap with
+  standard labels, no trip plan involved).
+- Not positive, closed for now: model time-to-go as the planner's rest-of-round value (kmodel/khook.py, arm hv):
+  Fractured -11 / -34. Approach goal (the search stops 1-1.5 s short of the gem and the planner's own pickup moves finish):
+  found more often at small budgets (49 vs 19 percent at 90 steps), but the planner rarely picks such a plan: without the
+  pickup credit its own candidates look cheaper (they promise about 4.8 s where the drive takes 5.8 s). Open item: the
+  planner's cost is not calibrated between a trip plan and its standard candidates.
+- Queue cut 03:29 for the real-game window: 40 waiting sim jobs and 2 just-started sims stopped by me, Bowl / Sprawl model
+  build stopped (no resume; Bowl had passed 1.2 M of 2.9 M+ states and was still growing).
+- REAL GAME, first run of the trip candidate (smoke tr_smoke, Duplex, both arms from checkout pq_cand2 = candidate stack,
+  same test-only bench wrapper tools/native_worker_bench_trip.py, candidate adds the hook; search inline in the planner,
+  boxed at 60 ms of the 172 ms decision budget): pair 1 144 -> 161, pair 2 173 -> 172. Two pairs prove nothing; the
+  plumbing works (86 searches, 37 plans found, no errors). The inline search costs planner time: decisions finished after
+  the deadline 39 vs 19 and 12 vs 7.
+- Next form built (kmodel/triphook4.py): the search runs INSIDE one of the planner's candidate workers as a candidate (it
+  searches until 30 ms before the decision's deadline, then forecasts its plan like any candidate; the parent reads the
+  plan back from the result). The planner's own time is untouched. Sim self-test of that path passed (no errors, plans
+  found and improved); real-game smoke tw_smoke on the same two Duplex seeds started 03:53.
+
+Night, 03:55 - 05:20 (12-28), REAL GAME results of the trip candidate:
+- Worker form (search inside a candidate worker), smoke on Duplex: 162 -> 160, 172 -> 182. No errors, the planner's
+  deadline counts stay equal to the baseline's.
+- Campaign tw_A (worker form vs the candidate stack, both arms from checkout pq_cand2, 7 maps with models x 2 seeds,
+  04:05 - 05:07), candidate - baseline per pair: Duplex +10 -15, Cube +8 0, Vortex +17 +15, Cragmire -15 +4,
+  Fractured -8 0, Concentric -1 -5, KOTM +5 -3. ALL: +0.9 +- 2.6 (14 pairs). NOT a proven gain. Vortex is positive on
+  both seeds (127.5 -> 143.5); everything else is inside the noise (the same seed's baseline round varies by up to 18
+  points between runs).
+- Why so little (tool real/leg_speed.py, from the decision traces of both arms): on legs of 45 u or more the legs a trip
+  plan drove ran 10.9 and 11.9 u/s (35 legs) against 8.4 and 9.4 u/s in the baseline (106 legs), but only a third of the
+  candidate's long legs got a plan, and its other long legs were no faster than the baseline's (partly a selection
+  effect: plans are found on the easier legs). All long legs together: about +5 percent speed. Legs of 12-20 u with a
+  plan were a little slower (14 legs).
+- Decision time, measured from the same traces: half of the decisions take under 20 ms (no full search), full searches
+  mostly 60-140 ms of the 172 ms budget.
+- Stronger form built and run (kmodel/triphook5.py + tripworker.py): four dedicated search processes a game, started at
+  the beginning of the decision with four search weights, about 100 ms each; the fastest plan is forecast by the candidate
+  workers in a second small call. Offline on 85 Duplex trip starts: a usable plan on 42 percent (one weight, 85 steps:
+  about 17 percent). Real-game smoke on Duplex (05:07): 155 -> 156, 172 -> 167; long legs with a plan 11 of 26 (worker
+  form: 8 of 27). Runs without errors, no gain shown.
+- Verdict for now: trip search is NOT proven in the real game (Duplex over all forms: +17 -1 -2 +10 +10 -15 +1 -5).
+  Parked with its tools; the one consistent map is Vortex. Nothing of it is in the repo.
+- New lead, read-only study first (kmodel/order_regret.py on the sim baselines): by the motion model's times, the ORDER
+  in which the planner collects a spawn group's gems is 8-15 percent slower than the best order on six maps (Duplex 10.4,
+  Cube 11.8, Vortex 8.0, Cragmire 14.8, Fractured 13.4, Concentric 9.9 percent; KOTM 2.7), about 1 s a group; the planner
+  starts with the model's first gem in under half of the groups. Hook kmodel/kohook.py orders the group by the model
+  table (committed per gem set, the first gem becomes the target). Sim screen started 05:19 (6 maps, 2 seeds, plus a
+  control arm with the planner's own order naming the target).
+
+Night, 05:20 - 06:40 (12-28):
+- Gem order by the model table, sim screen (6 maps x 2 seeds): -5.67 +- 3.66 points (4 better / 7 worse); control arm
+  (the planner's own order naming the target) -0.60 +- 4.60. NEGATIVE, closed in this form. In those rounds the
+  table's "regret" of the order taken did not fall: the 8-15 percent measured before is partly a symptom of missed
+  gems collected later, and the table is an ideal roll + jump driver, not this planner's own leg time.
+- Second real-game campaign of the candidate stack against the repo HEAD (s2x_B, 10 maps x 2 new seeds) started 05:37.
+  First seed: HEAD 141.0 -> stack 151.8, +10.8 (TreasureBox +40, Duplex +18, Sprawl +15, Cragmire +14, Vortex +12,
+  CubeIsle +11, Fractured +8, KOTM +3, Concentric -1, Bowl -12). New real planner best TreasureBox 223 (was 211;
+  docs/BEST_REAL_SCORES_2026-12-28.csv updated, the Google Sheet is NOT: the connector is disconnected).
+- Where a round's time goes (read-only tools in pq_archive/day_2026-12-27/real: leg_account.py, loss_account.py,
+  long_loss.py, long_curve.py, long_speed.py, cruise_labels.py; 14 + 14 real rounds of campaign tw_A, per-decision loss
+  against the motion model's time-to-go):
+  * legs under 12 u: 89 a round, 107 of 226 s, and NO measurable loss against the model;
+  * legs of 20 u and more: about 32 s a round lost (45+ u legs: 7.98 s real against 5.11 s by the model). Nearly all of
+    them are the first leg to a new group;
+  * mean speed by half second of a long leg: planner 5.8 6.1 8.1 9.8 10.5 11.0 11.2 11.1 u/s; legs a trip plan drove
+    from the start 6.0 6.2 9.0 11.1 13.6 15.2 16.9 17.1 u/s. The first 1.5 s are alike; after that the planner cruises
+    at about 11 u/s (a chain of gap runs, climbs, corner plans, each ending in a stable state), a trip plan at 15-17;
+  * a leg driven by a trip plan from its start loses 0.87 s against the model, a planner leg 2.25 s; but only 12 percent
+    of the long legs had such a plan in campaign tw_A (29 percent in the smoke with four search processes).
+  So the lever for the trip search is how many long legs get a full plan.
+- Tried for coverage: a library of routes computed ahead (a big-budget plan from rest at the nearest gem place used as
+  a corridor for the live search): no better than a fresh search (18-22 of 60 against 17-23), dropped. Search time
+  helps: plans within the 1.5x guard on 35 / 50 / 62 percent of Duplex trips at 200 / 1000 / 4000 expansions.
+- Built: trip search with OPENINGS (kmodel/tripcore4.py, kmodel/triphook6.py generated by kmodel/mk_triphook6.py). When
+  no search of a decision has a full plan, the best opening of the search trees (8-24 replies, braking from its end
+  stays on the map) is followed while the search processes go on from the opening's exact end with the time the
+  opening takes to drive; a continuation plan is spliced on. Two planner rules had to be passed for the opening to be
+  driven: pick() drops a choice with no route progress, and the controller keeps its running plan against any plan
+  that collects nothing; the opening is therefore put in place after the controller's own choice (never against a
+  choice that holds a pickup) and removed from the plan memory when it is dropped. Checks: sim smoke on Duplex without
+  errors (openings followed, continuations spliced); offline with four real search processes: 29 of 42 Duplex trips
+  planned at once, 8 more through an opening (88 percent). Continuation plans are the slow, hard trips (about 1.43 x the
+  table). NOT yet run in the real game: that run follows campaign s2x_B.
+
+Morning, 06:40 - 07:35 (12-28):
+- STACK V2 PROVEN IN THE REAL GAME. Second campaign s2x_B (checkout pq_cand2_20261227 vs repo HEAD 5f15ccd37, 10 maps x 2 seeds): HEAD 140.15 -> 151.15, +11.0 +- 2.7 (20 pairs). Both campaigns (s2x_A + s2x_B), 40 pairs: 141.6 -> 150.5, +8.9 +- 2.1 (30 better, 9 worse, 1 equal). By map (4 pairs each): Cragmire +22.8, Duplex +16.8, Vortex +14.2, Fractured +12.8, TreasureBox +7.0, Concentric +6.0, CubeIsle +5.5, Bowl +2.8, KOTM +1.2, Sprawl -0.2. New real planner bests: TreasureBox 223, Concentric 143, Fractured 139 (docs/BEST_REAL_SCORES_2026-12-28.csv updated; the Google Sheet is NOT, connector disconnected). Not in the repo: patch pq_archive/day_2026-12-27/prod/candidate_stack_v2_2026-12-27.patch, operator decides.
+- Trip search, where the time is: test cases from real rounds (real/mkcases.py: the first decision of every long leg, 20 u or more, with the leg's real time; 11-16 such legs a round). Real time / model time: Vortex 9.5 / 5.3 s, Duplex 7.8 / 4.6, Fractured 7.7 / 4.3, Cragmire 7.9 / 5.2, CubeIsle 6.0 / 4.3, Concentric 4.9 / 3.3.
+- Offline with the real search processes (kmodel/tsearchers6.py): plan at once or opening + continuation covers 84-96 percent of these trips; plans are 0.8-2.2 s shorter than what the planner really took on the same trips (Vortex 6.7 vs 8.2 s at once, 7.8 vs 9.8 via an opening; Duplex 5.9 vs 7.3 and 7.4 vs 9.6). Paper saving 9-24 s a round before the loss of following a plan in the real game (about 0.4 s a trip in the earlier campaign). Settings: guard 1.5 x model time for plans at once, 1.8 for continuations; the four search processes use different step lengths (weight:segment 2:3, 3:6, 3:8, 2:10).
+- Sim (one round each, noise): openings Duplex 161 / no openings 168 / baseline 163; CubeIsle 169 vs 163. No errors.
+- Real-game test of this trip search (hook kmodel/triphook6_v3.py, both arms = stack v2) started 07:31 with a Duplex smoke.
+
+Morning, 07:35 - 08:10 (12-28):
+- Trip search, first real-game smoke (hook triphook6_v3: openings + continuation, mixed step lengths; Duplex 2 seeds): 164.0 vs 157.5, no errors. But a read-only check of the recordings (pq_archive/day_2026-12-27/real/trip_ends.py) showed that NONE of the 41 trip plans of the two rounds reached its gem on the plan. Causes: (1) at a jump or landing the planner's target became a crossing staging point or a powerup detour; a plan that reaches such a point counts as a pickup, the trip plan was dropped and the marble braked from 15-17 to 3-5 u/s (one 127 u trip took 15.9 s, model 7.4 s); (2) planner candidates that claim the same gem LATER than the trip displaced it (the trip's forecast carries the cluster penalties for side impacts); (3) while the planner stages a crossing, its search target is no gem, so no trip was searched at all.
+- Fix (hook triphook7, generator kmodel/mk_triphook7.py; still test-only, nothing in the repo): a running trip plan keeps its gem as the controller's target, with crossing staging and opportunistic powerup detours off for that decision; the trip search also runs during a staged approach and its plan is put in place; a trip plan gives way only to a choice that collects the same gem sooner, or another real item, or (in its last 16 replies) the same gem no later; the plan is followed by its reply sequence and re-anchored to each decision's forecast, so a small position error no longer loses it.
+- Real-game smoke of the fix (Duplex 2 seeds): 173.0 vs 167.0; one round 185 (highest real Duplex round on record; BEST_REAL_SCORES_2026-12-28.csv updated with the test configuration; the Google Sheet is NOT updated). Long new-group legs in those rounds: 6.93 s with the hook vs 7.69 s without (model 4.87 / 4.81 s): about 0.8 s saved a long leg, 16 such legs a round.
+- Campaign t7_B started 08:05: hook triphook7_v2 vs stack v2 (both arms checkout pq_cand2_20261227), 8 maps (TreasureBox model packed 08:03) x 2 seeds, ends about 09:20. The hook uses 4 extra search processes a game and a motion model per map (Bowl and Sprawl have none yet).
+
+Morning, 09:18 (12-28): TRIP SEARCH PROVEN IN THE REAL GAME (first full campaign)
+- Campaign t7_B: stack v2 + trip-search hook (triphook7_v2) vs stack v2, both arms checkout pq_cand2_20261227, 8 maps x 2 seeds, 16 pairs: 148.75 -> 158.12, +9.4 +- 1.9 (14 better, 1 worse, 1 equal). By map: Fractured +18.0 (141 = highest real Fractured round), Cragmire +14.0, TreasureBox +14.0, Duplex +13.5, Concentric +9.0, CubeIsle +7.0, Vortex +1.5, KOTM -2.0. No hook errors.
+- Mechanism (first seed, read-only real/long_by_map.py): time lost per long trip against the model, without -> with the hook: Duplex 2.43 -> 1.35 s, Fractured 2.76 -> 1.52, Concentric 1.52 -> 0.83, CubeIsle 1.55 -> 1.16, Cragmire 2.05 -> 1.78, Vortex 3.74 -> 3.72 (no gain yet).
+- On top of stack v2 (+8.9 +- 2.1 over HEAD): HEAD -> stack v2 + trip search is about +18 a round on these maps. Cost of the trip search: 4 extra search processes a game, a motion model per map (about 1.1-1.5 GB on disk, about 1 h to build and pack); Bowl and Sprawl have no model yet. All of it is test-only code in pq_archive/day_2026-12-27 (hook loaded by tools/native_worker_bench_trip.py in checkout 2); nothing is in the repo. Operator decides on a production form.
+- Second campaign t7_C (fresh seeds) started 09:18.
+
+### Morning, 09:18 - 10:15 (12-28): second trip-search campaign cut short, what is left measured, memory ceiling found
+
+- Campaign t7_C (same hook, fresh seeds) ended at 09:38 after 3 maps: both arms died with WinError 1450 (insufficient system
+  resources). A hook campaign commits about 64 GB, the PC's limit, and an offline test of mine ran alongside. The 3 finished pairs are
+  valid: Duplex 157 -> 180, CubeIsle 159 -> 167, Vortex 129 -> 142. Trip search over all 19 valid pairs: +10.2 +- 1.8
+  (17 better / 1 worse / 1 equal). No new map best in t7_C.
+- Cause of the ceiling: numpy + scipy (OpenBLAS with 24 threads) commit 1.47 GB in every python process and never touch it.
+  With OPENBLAS_NUM_THREADS=1 it is 0.03 GB; a 45 s Duplex sim round takes the same wall time and makes the same decisions. My campaign
+  launchers set it for both arms from now on. Worth baking into production (about 27 GB less commit in a paired campaign).
+- Where the time of a hook round goes (read-only tools in pq_archive/day_2026-12-27/real/): legs under 12 u are 107 of ~227 s;
+  inside a gem group is 54 percent of a round and the pickup order is 12-23 percent longer than the shortest order on most maps
+  (missed pickups are rare, 0.3 a round; the order comes from the target choice). Long legs still lose 28 s a round against the
+  model time: plans found late (4.2 legs a round), plans lost before the gem (3.2), and found plans run ~1.25x the model time.
+- Search: ten times the search time plans 36 instead of 23 of 43 Cragmire trips at once and makes Duplex plans ~8 percent faster.
+  Ranking a node's actions with the model before simulating them (lazy search, tripcore5) gave nothing under equal conditions.
+  A finer model (16 headings, 2 u/s speed steps) is being built for Cragmire as the next test.
+- Motion models: Sprawl built and packed (643 k cells); Bowl building (3.7 M cells and growing). Next real-game campaign: the hook
+  on Sprawl and Bowl.
+
+### 10:15 - 11:52 (12-28): trip search proven on Sprawl too (new best 222); in-group optimizer built as the next lead
+
+- Real game, Sprawl (campaign t8_P, trip-search hook triphook7_v2 vs stack v2, 4 pairs, new Sprawl motion model): 186 -> 199,
+  200 -> 208, 203 -> 206, 208 -> 222; +9.5 on average, 4 of 4 better. New real Sprawl best 222 (was 214; seed 408162795;
+  best-scores CSV updated, Google Sheet NOT updated: connector is disconnected). Trip search over all 23 real pairs so far:
+  about +10 a round, 21 better / 1 worse / 1 equal.
+- Memory: with OPENBLAS_NUM_THREADS=1 a paired hook campaign commits about 34 GB (was about 64 GB); no failures.
+- Bowl motion model: stopped by me at 11.9 M cells after 92 min (still growing). Bowl needs a coarser cell size before the trip
+  search can run there.
+- Finer Cragmire model (16 headings, 2 u/s speed steps): 23 of 43 trips planned, the same as the standard model. Closed.
+- Whole-group exact tree search (group/gcore.py, gsearch.py, gchain.py): faster orders exist (x0.87 of the planner's seconds on
+  Duplex groups) but only with 30-60 s of search a group; every real-time form (table guided, fixed order, chained legs) was
+  slower than the planner. Closed.
+- New lead, in-group local optimizer (kmodel/gopt.py): base driving steers at the next gem; a steering offset and a jump bit per
+  2 replies plus the wanted speeds are tuned by sampling around the best tries, each try run with the exact compiled physics
+  (about 0.4 ms a try), scored on the time to collect the next TWO gems. Offline on recorded real groups, optimizer alone,
+  a new search every 3 replies, 150 tries a job (4 jobs a search): Fractured x0.88 of the planner's real seconds (15 of 16
+  groups cleared), Duplex x0.92 (15 of 16), Cragmire x0.95 (12 of 16), TreasureBox x1.02 (14 of 16). The better of the two per
+  group is 5 to 10 percent under the planner. The groups it cannot clear are gems on another level or behind terrain; there the
+  planner's own plans stay.
+- Real-time form: kmodel/triphook8.py (= the proven hook + the optimizer's plan as one more candidate at every search inside a
+  group, label 'lineg' so the planner's two-gem ranking prices its second leg; second target = the planner's own next gem).
+  Launcher real/native_trip9.sh runs it against the PROVEN hook as the baseline arm. Sim smoke and real smoke next; a gain
+  counts only after a real paired campaign.
+
+### 11:52 - 13:25 (12-28): in-group optimizer in the real game (campaign running), powers inside the trip search built
+
+- Real smoke g8_smoke (in-group optimizer hook triphook8_f1 against the PROVEN trip hook triphook7_v2, Duplex, 2 seeds):
+  165 -> 173 and 177 -> 185. Real counters, first round: 567 optimizer calls, 4 jobs each, about 670 tries a job, a plan found in
+  554, chosen by the planner in 164; no late jobs, no errors.
+- Real campaign g8_B + g8_C (same two hooks, 8 maps, 32 pairs, started 12:05, ends about 14:35). First 15 pairs
+  (baseline / optimizer): Duplex 175/175 178/173, CubeIsle 167/172 142/152, Vortex 131/130 152/153, Cragmire 158/158 158/154,
+  Fractured 137/117 141/138, Concentric 123/136 132/129, KOTM 150/157 157/157, TreasureBox 206/237. With the smoke: 17 pairs,
+  about +2.8 a round, NOT yet outside the noise. New real bests so far: TreasureBox 237 (was 223), Vortex 153 (was 147); CSV
+  updated, Google Sheet NOT (connector disconnected).
+- Fractured -20 was one failed gap crossing on a long leg (27 s lost); in-group legs were equal in both arms.
+- Why the gain is smaller than offline: the planner picks the optimizer's plan in about 30 percent of the decisions it is offered.
+  Read-only check (real/claim_err.py): the optimizer's two-gem times are honest (median 1 reply late), the planner's own families
+  claim the second gem 1 to 7 replies too early at the median (15 to 29 at the mean), so honest plans lose the ranking. Counters
+  for this are built into the next hook (kmodel/triphook9_f1.py: rank of the optimizer's plan at the final choice, by how much
+  it loses; T_GBONUS = a price credit, default 0; the optimizer also runs on a map without a motion model, for Bowl).
+- Closed offline (group/gmpc*.py): three-gem lookahead (same as two), optimizer-chosen pickup order (no better than the
+  planner's order).
+- New lead, POWERS inside the trip search. Found in real rounds (t7_B): with the trip hook the marble carries a Super Speed about
+  47 s a round (735 decisions against 319 without the hook) and uses 3.4 a round against 4.8, because trip plans never use one;
+  the Blast meter is full 27 to 39 percent of the time and only 6 to 15 Blasts fire a round.
+  - kmodel/tripcore8.py (generated: mk_tripcore6.py -> mk_tripcore7.py -> mk_tripcore8.py): the search may use the powerup in
+    hand (Super Speed or Super Jump: the use as a 12-reply action, the camera held on the aim as the game does) and the Blast
+    (jump, Blast one reply later, the meter charging along the plan). Prices inside the search only: 0.3 s a use, 0.4 s a Blast.
+  - Checked against the planner's own forecast (tblast_check.py, tsuper_check.py, tjump_check.py): largest position difference
+    0.00000 to 0.00002 u for all three.
+  - Offline on 24 recorded real long legs a map with a Super Speed in hand, 400 ms a search: faster by 0.2 s or more on Duplex
+    18 of 24 legs (0.89 s each), CubeIsle 12 of 23 (0.95), Fractured 10 of 22 (0.90), Sprawl 10 of 21 (1.06), Concentric 8 of 23
+    (0.72), Vortex 7 of 22 (1.89), Cragmire 6 of 23 (1.03) but slower on 8 there.
+  - At the REAL 85 ms search box the first form was too slow (each use costs 12 replies of stepping at up to 6 actions a node:
+    Cragmire plans 0.15 to 0.4 s slower, fewer Vortex legs planned). Fix: the use only within the first 8 replies of a search
+    (a continuation search has its own start), the Blast only on the jump straight ahead. Then, two of the four search
+    variants with powers: Duplex -0.20 s a leg, Cragmire -0.19, CubeIsle -0.24, Fractured -0.05, Vortex -0.04, none slower.
+  - Hook: kmodel/triphook10_f1.py (generated by mk_triphook10.py from triphook9_f1.py): search variants 0 and 2 get the powers,
+    an opening carries what is left to its continuation, the Blast only when the planner itself may fire it. The sim gives a
+    search with powers the same WORK (replies stepped) as a plain search. NOT run yet: sim smoke and a real paired campaign
+    come after g8 (nothing sim-like beside a real campaign).
+
+### 13:25 - 14:05 (12-28): why the in-group optimizer's plan loses the planner's ranking: two planner quirks found
+
+- Campaign g8 running tally at 13:58 (in-group optimizer hook against the proven trip hook): 23 pairs, +5.0 +- 2.6 a round
+  (13 better, 7 worse, 3 equal). TreasureBox +31 and +37; the other maps together +2.2 +- 1.9; Fractured -20, -3, -8.
+  New real Duplex best 188 (g8_C candidate arm, seed 902746153; CSV updated, Sheet NOT). Short legs (under 6 u) run 6 percent
+  faster in the optimizer arm over all maps (0.90 s against 0.96 s a leg), 14 percent on TreasureBox.
+- Single-process sim rounds are possible beside a real campaign (commit 39 of 49 GB with one): at most two at a time.
+- Counters at the planner's final choice (sim round, Duplex, 120 s): the optimizer's plan was ranked 278 times and lost 176.
+  Causes found by reading those decisions:
+  1. Cost scale of the two-gem ranking (search.py apply_two_level, in HEAD too). The ranking prices the plans it ranks at
+     -150 + 0.256 u a reply, written when a pickup plan cost about -100 ("below every unchecked plan"). Since the spawn-value
+     cost of 11-04 a plan costs -100 for every gem its forecast collects plus 8 u a second to clear the rest, so an UNRANKED
+     plan whose forecast collects two gems costs -160 to -180 and beats every ranked plan. In the sim that happens in 20 to 30
+     percent of the ranked decisions; the winner is then about 8 u (1 s) worse by the planner's own whole-spawn cost than the
+     optimizer's plan, which is always ranked (line label) and so always moved up to about -147. In recorded real decisions
+     (g8_B baseline arm) the chosen plan is an unranked one-pickup plan 50 percent of the time, an unranked two-pickup plan
+     under -150 in 17 percent, a ranked plan 15 percent (the real deadline often cuts the ranking short).
+  2. Stale "moving away" charge (search.py cluster_penalty). 2 u per u/s of speed away from the tour's next gem, read 8
+     replies after the FIRST pickup, and 16 u for dropping below the next gem's level. A plan that has already COLLECTED the
+     next gem by then is charged for rolling on past it (16 u on average, on 13 percent of the optimizer's plans).
+  3. Ranked costs are whole replies; equal plans are decided by list order.
+- Built into the test hook (kmodel/mk_triphook10.py with triphook10_tl.txt and triphook10_us.txt; frozen copy
+  kmodel/triphook10_f6.py), each a setting so the arms can be compared: T_TLFIX 1 (the optimizer's plan also wins when its
+  whole-spawn cost is the lowest of all plans), 2 (ranked plans moved below every unranked plan = the ranking's stated design),
+  3 / 4 (ranking undone / not run: every plan competes on the whole-spawn cost), T_TLTIE (ties by whole-spawn cost),
+  T_GUNSTALE 1 / 2 (stale charges taken back for the optimizer's plan / for every plan), T_GBONUS 60 (the optimizer's plan is
+  taken whenever the planner's gates pass it and its forecast holds the pickup).
+- Powers hook in the sim: runs clean (95 points in 120 s on Duplex, no errors); with the prices set to zero three Blast plans
+  were adopted and followed through the Blast. No Super Speed plan seen yet (none in hand at a search in those rounds).
+- Where the slow legs are (real/tail_legs.py, hook rounds): about 3.5 legs a round take more than 8 s, about 10 s a round
+  beyond 8 s, mostly on Vortex and Cragmire.
+- Next: sim screen of the ranking variants (side rounds now, a 96-round batch when the campaign ends), then a real paired
+  campaign of the best one. A sim result is a lead; only the real campaign counts.
+
+### 14:05 - 14:50 (12-28): in-group optimizer campaign DONE (+3.7 +- 1.9, map dependent), forced-plan and ranking variants level in the sim, late trip plans sized
+
+- **Campaign g8 final (real game, in-group optimizer hook triphook8_f1 against the proven trip hook triphook7_v2, same seeds,
+  both arms on stack v2): 34 pairs, 156.2 -> 159.9, +3.65 +- 1.93 a round (18 better, 13 worse, 3 equal).** By map (mean of
+  4 pairs, Duplex 6): TreasureBox +21.0 (37, 31, 2, 14), CubeIsle +6.5 (all four better), Duplex +5.0, Cragmire +3.8,
+  Concentric +3.0, KOTM +1.2, Vortex -2.2, Fractured -9.8 (all four worse: -3, -20, -8, -8). Without TreasureBox:
+  +1.3 +- 1.5 on 30 pairs. Reading: a gain on average, carried by TreasureBox, with a real loss on Fractured that is not
+  explained yet. Not a clean step like the trip search was.
+- New real bests: Duplex 188 (g8_C candidate, seed 902746153), Fractured 144 (g8_C baseline arm = the proven trip hook, seed
+  165839472). CSV and the Google Sheet are both current (sheet posted and read back 14:17 and 14:36 with
+  tools/update_best_scores_sheet.py; no connector is needed for it).
+- Fractured, what was ruled out (real/group_end.py, read-only): the optimizer's plan drives only 22 of 497 last pickups of
+  a group; speed and airborne share at the end of a group are the same in both arms (7.2 vs 6.8 u/s, 28 vs 30 percent in
+  the air); over all maps the leg after a group takes the same time (5.37 vs 5.36 s). On Fractured the candidate's long legs
+  are slower (7.1 vs 6.3 s) and its trip-search counters show more searches without a plan and more requests while the
+  marble is off the model. Cause open; a traced real run is under way (below).
+- Sim side rounds (one 120 s round a map, CubeIsle / Fractured / Cragmire / Duplex, out/g10tl): the optimizer's plan forced
+  (credit 60 u) against the status quo: -0.2 +- 5.8 points, in-group seconds a leg 0.891 vs 0.891. Ranking variants on
+  CubeIsle: 107 / 107 against 108. No lead from the ranking fixes or the forced plan; they stay settings of the test hook
+  (default off in the new copies). The 96-round batch was not run for them.
+- Where the long legs lose time (real/leg_break.py, 27 rounds of the proven hook): a first trip plan that comes late
+  (after 2.1 s on average) is the largest class: 4.8 legs a round, 2.59 s lost a leg against the motion model = 12.5 s a
+  round; a full trip plan loses 1.36 s a leg (6.0 legs), a plan lost before the pickup 2.18 s (2.6 legs), no plan 1.27 s
+  (2.6 legs). Vortex: 9.2 s real against 5.5 s by the model on 40 u+ legs, 68 s a round.
+- Offline replay of the real late legs (kmodel/tlate.py: the trip search run on the real states of the leg's first
+  decisions): on Cragmire the planner is on a last-resort jump ("direct_jump_N_extra", every standard candidate rejected)
+  for 18 to 19 decisions while the replay finds a plan or an opening at the first decision in 5 of 8 legs; on Vortex 4 of
+  9 late legs start with a powerup as the planner's goal (no trip search runs then), 2 with a powerup launch. Suspect: the
+  hook's retry wait after a failed search or a dropped opening (12, then 24 decisions), plus the time in the air after
+  the jump. Not confirmed: the real rounds had no hook trace.
+- Search ahead on a running plan (kmodel/tahead.py, offline): searches from the plan's exact state 10 replies ahead with a
+  438 ms box against the present rule (a boxed search from the present state every 6 decisions): -0.24 s a leg on Duplex
+  (12 legs), -0.10 on Cragmire (24), -0.23 on Vortex (24). Small; not built into the hook.
+- Test hook copies for the next real runs (kmodel/): triphook10_g0.py (= triphook8_f1's behaviour; powers, ranking fix,
+  stale-charge fix, credit all off by default), triphook10_g60.py (credit 60), triphook10_m0.py (in-group optimizer off =
+  the proven hook's behaviour). All three write a trace of the search pipeline when T_DBG is set (one file a process:
+  sent searches, waits, off-model requests, results, openings, forecasts that missed the deadline). Launcher
+  real/native_trip11.sh (case X: seeds XS1 XS2, maps MAPS).
+- Running since 14:46: real diagnostic run r10_X, triphook10_g0 against triphook10_m0, both traced, Fractured + Cragmire +
+  Vortex, 2 seeds (6 more pairs for the Fractured question and the first real traces of late trip plans).
+
+### 14:50 - 15:20 (12-28): traced real run DONE (in-group optimizer +6.0 +- 3.2 on 6 more pairs, three new bests), where long legs lose their trip plan, coverage fixes built and in the real game
+
+- Real run r10_X (triphook10_g0 = in-group optimizer against triphook10_m0 = proven hook behaviour, both traced; Fractured,
+  Cragmire, Vortex, 2 seeds): 6 pairs 151.0 -> 157.0, +6.0 +- 3.2 (5 better, 1 worse): Cragmire +1 / +13, Fractured -6 / +5,
+  Vortex +15 / +8. With campaign g8: 40 real pairs for the in-group optimizer, about +4. No hook errors.
+  NEW REAL BESTS: Fractured 155 (baseline arm, seed 738291564), Vortex 162 and Cragmire 176 (candidate arm, seed 259174836).
+  CSV + Google Sheet updated 15:17.
+- New read-only tools (pq_archive/day_2026-12-27/real/): trace_legs.py (joins the hook trace with the journals: seconds a
+  round on long legs by what the trip search was doing), leg_dump.py (timeline of single legs with the trace lines),
+  pow_legs.py (long legs by the planner's goal kind), human_split.py (human demo against planner rounds, legs classed by
+  the distance between pickups).
+- Where the long legs' time goes (legs >= 20 u, seconds a round, r10_X both arms): a trip plan drives 49 - 58 s of 96 - 122 s
+  on Fractured / Cragmire and 84 - 87 s of 152 - 162 s on Vortex. Without a trip plan: search processes not ready at the
+  round start 0.6 - 2 s; waiting after a failed search 1 - 10 s; in the air or off the model when a search was wanted
+  2 - 9 s; the planner's goal is a powerup (no trip search) 2 - 14 s; crossing phase (hook skipped) 0.4 - 6 s; the gem
+  nearer than 12 u 13 - 21 s; planner plans with no trace line 13 - 20 s.
+- Legs by the planner's goal (g8_B + g8_C + r10_X baseline arm, 36 rounds, loss = real time - model time): plain long legs
+  8.6 a round lose 1.32 s each; legs with a powerup goal for 0.5 s or more: 4.0 a round, loss 2.4 - 2.7 s each; legs with a
+  route waypoint as the goal (gap-run take-off points; journal kind unresolved_destination): 1.8 a round, loss 3.4 s each
+  (Fractured 5.5 a round, Vortex 2.0 with 5.6 s each). Excess over plain legs: about 9 s a round.
+  Single legs show the planner crawling to a powerup 6 u away for 2 s, and trip plans dropped when the goal flips from the
+  gem to a waypoint.
+- Human Vortex demo (169) against the present planner, same measure: legs under 6 u equal (1.05 against 1.0 s); 6 - 12 u
+  1.35 against 1.47 - 1.6 s; legs of 40 u and more 6.74 against 8.05 - 9.17 s (17 - 21 a round): the gap on Vortex is still
+  the long legs.
+- Built (test-only hook copies, kmodel/): triphook10_c1.py = g0 + coverage fixes as settings: T_EARLY 1 (search processes
+  start with the round's worker pool), T_GAPN 2 (flat 2-decision retry wait in place of 6 / 12 / 24) with T_ROT 1 (other
+  search weights on every second retry), T_AIR 1 (a search can start in the air: table time of the first model cell
+  below). triphook10_c2.py = c1 + T_HOLD 3 (while no trip plan runs and the trip search has had fewer than 3 failed tries
+  for the task gem, the planner's crossing staging and powerup detours are off for the call, as they already are while a
+  trip plan runs). Sim smokes of both clean (no errors; c1 4 air starts in 45 s; c2 34 holds in 60 s).
+- Running since 15:17: REAL campaign r11 (smoke, then seeds E and F on the 8 model maps = 34 pairs, about 3 h):
+  triphook10_c1 against triphook10_g0, both traced (out/r11dbg). Next in line: c2 against c1.
+
+### 15:20 - 16:05 (12-28): group-by-group paired measure, in-group optimizer confirmed on 40 real pairs, new Cragmire best 178, more probes
+
+- New read-only tool real/pair_groups.py: both arms of a real pair get the same sequence of gem groups (same seed), so the
+  arms are compared group by group: seconds from the group's spawn to its first pickup (trip), from the first to the last
+  pickup (in-group), total. On the in-group optimizer (g8_smoke + g8_B + g8_C + r10_X, 40 real pairs): in-group
+  -0.37 +- 0.09 s a group = -7.5 +- 1.7 s a round (more than 4 standard errors); trip +0.24 +- 0.23; first group
+  -1.27 +- 0.53 s; points 155.4 -> 159.4, +4.00 +- 1.70. The Fractured minus comes from 3 rare trip events (clipped trip
+  difference +0.38 +- 0.47), in-group there is level. real/group_events.py lists the groups where one arm lost 4 s or more
+  (28 pairs: 65 events; mixed causes: long in-group trips, recharge_blast_jump waits on Concentric, gap runs, powerup goals).
+- REAL campaign r11 (coverage fixes c1 against g0) by 16:00: 7 pairs 162.4 -> 167.7, +5.3 +- 5.0 (5 better / 2 worse);
+  Cragmire 148 -> 178 = NEW REAL CRAGMIRE BEST 178 (CSV + Google Sheet updated 15:58, read back). Search processes start
+  with the worker pool as intended: searches run from decision 0, during the countdown; first pickup of the two smoke
+  rounds 14.7 -> 9.1 s and 10.0 -> 9.6 s. Seeds E and F go on (E to about 16:50, F to about 18:10).
+- Built: triphook10_c3.py = c2 + T_IMPK 1: at the decision of an improvement search the improved plan is preferred over
+  the old rest when its pickup is not later (in r10_X 0 - 9 improvements a round were dropped by the planner's choice).
+  Sim smoke clean; the path fires only in the real game (the sim made 2 improvements in 60 s).
+- Probes (offline, one process each):
+  * search time (kmodel/tbudget.py, real long-leg starts, fastest plan of the four live search variants): Vortex table
+    5.33 s, plans 7.70 s at the live 115 ms box, 7.06 at 0.5 s, 6.75 at 2 s, 6.56 at 8 s; Duplex table 4.38: 5.75 / 5.53 /
+    5.35 (2 s); Cragmire table 4.81: 6.13 / 5.37 / 5.11 (2 s). More search time is worth 0.2 - 0.8 s a long leg at 0.5 s;
+    the live hook already adds an opening + continuation search to its first 115 ms plan, so the live gap is smaller.
+  * entry gem (real/entry_choice.py): another gem of the group is nearer by 0.5 s or more of model time in 15 percent of
+    long legs: 3.4 model-seconds a round (Vortex 5.6, Cragmire 4.9). Small lead (a trip search with several targets).
+  * near legs (real/near_hard.py): in-group legs with a model time under 2 s run at the model's best time (0.95 s real
+    against 0.95 s, 81 legs a round).
+  * free gem order inside a group (group/gorder.py): Duplex real 6.17 s a group, free-order plan 5.83 (x0.946);
+    TreasureBox 4.67 against 4.46 (x0.954): about 5 percent of in-group time. A lead, not built.
+  * last group of a round (real/last_group.py, 44 rounds): 3.0 points picked, 5.4 left; a bigger gem left while a smaller
+    one was picked in 13 rounds: an end-of-round value order is worth at most about 0.3 points a round. Not built.
+- Bowl model prepared (the one map without one; 12 - 13 M cells at the standard cell size): kmodel/kmodel_build_cx.py
+  (cell size factor K_CX: horizontal cell K_CX u, height bin 0.5 K_CX u), loader copy kmodel/kmodel_cx.py (reads the
+  factor; lookups identical to kmodel.py at factor 1, checked on Cragmire), kmodel/kbuild_cx.sh (smallest factor under a
+  cell limit). Bowl seed cells: 88,212 at factor 1, 31,428 at 2, 14,063 at 3. The build needs many workers, so it waits for
+  the gap after r11 (earlier builds: 1,800 cells a second with 16 workers).
+- Side sim chain (hold rule and powers arms, 120 s rounds, one at a time): 12 of 14 rounds were stopped by my memory guard
+  at 15:47 - 15:52 (two offline probes ran beside it; the guard is real/mem_guard.ps1, limit 47.2 GB); the campaign was not
+  touched. Those rounds will be re-run. Rule kept from now on: beside a real campaign at most two single-process jobs.
+- Running 16:02: offline probe kmodel/tpowbud.py (what a full Blast meter / held Super Jump / held Super Speed is worth to
+  a trip plan when the search has 0.115 / 1 / 4 s; Vortex, Cragmire, Duplex).
+
+### 16:05 - 16:45 (12-28): new TreasureBox best 247, coverage fixes confirmed in the traces, powers probe, next bundle (hook c6) ready
+
+- REAL campaign r11 (c1 against g0) by 16:18: 11 pairs 168.5 -> 171.5, +3.0 +- 3.3 (7 better / 4 worse). NEW REAL
+  TREASUREBOX BEST 247 (c1 arm; the g0 arm scored 244 on the same seed; CSV + Google Sheet updated 16:19, read back).
+- The coverage fixes do what they were built for (real/trace_legs.py on r11_E, long legs, seconds a round, g0 -> c1):
+  search processes not ready 0.6 - 1.9 -> 0; retry waits Cragmire 19.9 -> 3.3, Vortex 6.3 -> 2.0, Concentric 4.2 -> 1.5;
+  off the model Vortex 12.5 -> 3.3, Duplex 6.4 -> 0.8, Cragmire 7.0 -> 0.4. Left without a trip plan in the c1 arm:
+  powerup goal 2 - 14 s, crossing staging 2 - 6 s, gem nearer than 12 u 11 - 20 s, planner jump / Blast / gap-run plans
+  10 - 20 s.
+- Powers probe (kmodel/tpowbud.py, real long-leg starts, fastest plan of the four live search variants, no prices):
+  Vortex: full Blast meter -0.33 s a leg at the live 115 ms box and -0.58 s at 1 s; held Super Speed -0.40 / -0.46 s;
+  both -0.87 s at 1 s; Super Jump 0. Cragmire: Blast -0.73 / -0.40 s; Super Speed -0.48 s at the live box;
+  Super Jump -0.34 s at 1 s; Blast + Super Jump -0.9 s. In real rounds (real/pow_state.py) the meter is at least half
+  full at 43 - 84 percent of group spawns and a Super Speed or Super Jump is in hand at 7 - 25 percent (KOTM 92).
+- Trips by the planner's goal (real/pow_payback.py, 33 real rounds, 5 maps, loss = real - model time): trips with a
+  route waypoint as the goal for 0.5 s or more (staged gap crossings, 2.6 a round) lose 3.8 - 4.7 s against 1.4 s for
+  plain trips; powerup-goal trips lose 1.9 s. Powerups picked up on a trip cost about 2.0 s (Super Jump), 1.2 s
+  (Helicopter), 1.1 s (Mega), 0.1 s (Super Speed) more than a trip without a pickup; a Super Speed used on a trip is
+  worth about 0.5 s. The first reading "empty hands cost a second a trip" did not hold (a map-mix effect).
+- Closed leads: (1) two-gem lookahead with the trip search core inside groups (kmodel/tripcore_g2.py + tg2.py, cases
+  real/g2_cases.py): valuing the arrival state by the model's time to the gem after it helps that search by
+  0.15 +- 0.06 s per two gems, but the search stays 17 - 29 percent slower than the real rounds on short hops (2.07 - 2.29
+  s against 1.77 s): no gain over the live in-group optimizer. (2) entry gem + gem order by the model
+  (real/group_plan.py): model gain 16 - 19 s a round on Cragmire / Vortex, but its from-rest leg times are too rough at
+  short range to trust (real 0.88 s against model 0.70 s on the same short legs); kept as a lead for the entry gem only.
+  (3) end-of-round value order: the planner already has one (ENDGAME_S).
+- Inside groups (real/ingroup_labels.py): 64 - 113 s a round; the in-group optimizer's plans drive 25 - 52 s of it; short
+  hops (under 6 u) take 0.8 - 1.1 s for 2.5 - 4.5 u.
+- Next real campaign (r12): hook kmodel/triphook10_c6.py = c1 + hold rule (T_HOLD 3) + improved plan preferred
+  (T_IMPK 1) + powers inside the trip search (T_POW 1, variants 0 and 2, only when at least 3 searches go out together:
+  T_POWN 3) against g0, so the whole package is measured in one comparison. Sim smokes clean (c5 = without the hold
+  rule: 60 s and 180 s through the search-worker path; c6: 60 s). In the sim no powered plan was chosen (its single
+  inline search is too small), so the first real smoke is the check of that path.
+- The side sim chain was stopped by me at 16:26 (low value: the sim has no search processes). Plan for the switch:
+  stop r11 after seed E, build the Bowl model in the gap (kmodel/gap_bowl.sh), then start r12.
+
+### 16:45 - 17:20 (12-28): r11 closed after seed E (coverage fixes level on trip time), Bowl model built, real campaign r12 started on all ten maps
+
+- REAL campaign r11 stopped by me after seed E (16:52; the seed F games just started were stopped by process id). Result,
+  coverage fixes c1 against g0: 17 pairs 162.3 -> 165.1, +2.8 +- 2.7 (10 better / 7 worse). Group by group (18 pairs with
+  the smoke): trip +0.01 +- 0.10 s a group, in-group +0.01 +- 0.13, total +0.01 +- 0.20; only the first group of a round
+  gains (-0.96 +- 0.76 s: the early start). Reading: the fixes put a trip plan where the planner drove before (retry
+  waits, off-model moments), and the planner's own driving there was about as fast. More coverage is not the lever; the
+  quality of the trip plans is (live first plans run at about 1.2 x the model time, continuation plans at 1.4 - 1.5 x).
+  NEW REAL CUBEISLE BEST 176 (g0 arm; CSV + Google Sheet updated 16:53, read back).
+- Bowl motion model built in the gap (kmodel/gap_bowl.sh, 16 workers, 16:52 - 17:09): cell size factor 3, 1,387,606 cells,
+  19.3 M edges, 638 s; packed (cells with a way 0.991); kmodel.py is now the cell-size-aware loader (old one kept as
+  kmodel_v1.py; identical at factor 1). Sim smoke of hook c6 on Bowl (60 s): no errors, trip plans found and followed
+  (307 decisions exactly on a plan). All ten hunt maps now have a model.
+- More offline probes: powers on Duplex: held Super Speed -0.62 s a long leg at the live box (used in 7 of 10 legs), Blast
+  about 0. A held Helicopter inside the trip search is never chosen (its use is only offered near the search start).
+- REAL campaign r12 started 17:13 (real/native_trip12.sh = all ten maps): triphook10_c6 (c1 fixes + hold rule + improved
+  plan preferred + powers in the trip search) against triphook10_g0, smoke + seeds E and F = 42 pairs, to about 21:00,
+  traced (out/r12dbg). First candidate round (Duplex smoke): no errors, no dead search processes, hold rule applied on 190
+  decisions, improved plan preferred 2 times, 402 powered searches sent, 2 powered plans adopted (Duplex has little use
+  for the Blast); first pair 159 -> 185.
+- Running beside it (one process): group/gorder2.py = free gem order inside a group against the REAL order given the same
+  optimizer work (the earlier comparison gave the free order 8 times the rollouts).
+
+### 17:20 - 17:45 (12-28): new real Duplex best 198, gem order probe at matched work (no clear gain), search-ahead hook c7 built
+
+- r12 smoke (Duplex, 2 pairs): g0 159 / 172 -> bundle hook c6 185 / 198 (+26 twice). NEW REAL DUPLEX BEST 198
+  (r12_smoke_confirm_candidate seed 746153928); best-scores CSV + Google Sheet updated 17:26. Long-leg trace of the smoke: seconds
+  a round on a trip plan 60.8 of 130.9 (g0) -> 90.1 of 119.0 (c6); powerup / crossing / back-off / off-table time 31 s -> 2 s.
+  Seed E started 17:24 (first pair Duplex 181 -> 173).
+- Gem order inside a group at MATCHED optimizer work (group/gorder2.py, real groups): free order minus real order
+  Duplex -0.42 +- 0.31 s a group (22 cases), Cragmire -0.21 +- 0.32 (25), TreasureBox +0.08 +- 0.31 (6); both optimizer
+  arms are slower than what the real rounds drove (x1.02 - x1.10). The earlier x0.946 came from a favourable subset. No clear
+  gain: order planning stays closed unless CubeIsle says otherwise.
+- next_choice.py (real rounds): where the table says another gem of the group is 0.2 s nearer, the real time to the chosen gem
+  about equals the table time of the table-nearest one: no evidence for a table-based in-group order. Closed.
+- NEW hook copy kmodel/triphook10_c7.py (written by kmodel/mk_triphook10_c7.py from c6): SEARCH AHEAD. While the marble is
+  on a full trip plan, four searches run from the plan's exact state 10 replies ahead (0.44 s each, the drive there); a plan
+  at least 0.10 s faster than the plan's rest is spliced in at that reply (the old rest stays as the alternative until the
+  marble has passed the splice; at the splice decision the spliced plan is preferred as an improved plan is); the next four
+  start at once; no ahead search within the last 34 replies of a trip (the next-leg jobs need the search processes) or across a
+  Blast / powerup use; the 6-decision improvement rule works only where no ahead search is out. Offline probe (tahead.py,
+  12-28 night): -0.10 / -0.24 / -0.23 s a long leg on Cragmire / Duplex / Vortex against the improvement rule.
+  Sim smoke (Duplex, 120 s): no errors, 45 ahead rounds, 8 plans adopted, 4.3 s summed gain by the searches' own times,
+  alternative never needed. Next real campaign after r12: c7 against c6.
+
+### 17:45 - 18:35 (12-28): the proven changes are IN THE REPO WORKING TREE (operator asked for them in the git diff); r12 closed
+
+Operator 18:00: "can you get your changes in the git diff so i can commit them?" Done in two stages; nothing committed by me.
+
+- STAGE 1, candidate stack v2 (real game: 40 pairs, HEAD 141.6 -> 150.5, +8.9 +- 2.1): `git apply` of
+  pq_archive/day_2026-12-27/prod/candidate_stack_v2_2026-12-27.patch at 18:06. Ten planner files: nav/marble_dynamics/
+  {crossings, gap_links, geometry_route, search}.py, nav/native/{controllers.inc, marble_sim.cpp, marble_sim.py,
+  route_native.py}, nav/routing.py, nav/terrain.py. The native ABI goes 14 -> 15: the shared DLLs in
+  %TEMP%/pq_checks/marble_sim were rebuilt with nav/native/build.ps1 (old ones kept in pq_archive/dll_abi14_2026-12-26;
+  the old HEAD worktree pq_base_20261129 cannot load the new DLL). Check: one sim round (Duplex, spawn 31, 60 s) from the
+  repo tree and from the tested checkout pq_cand2: 937 decisions identical, 45 points both.
+- STAGE 2, trip search + in-group optimizer (real game: trip search about +10 on 23 pairs, optimizer +4.0 +- 1.7 on 40
+  pairs, both measured on top of stack v2) as a repo package, written by pq_archive/day_2026-12-27/prod/port_trip_search.py
+  from the tested files (imports, defaults and the model folder change; the logic is copied text):
+    nav/trip_search/__init__.py   what it is, measured results, attach() / attach_worker() / start_round(map), switch
+    nav/trip_search/hook.py       = kmodel/triphook10_g0.py with the campaign settings as defaults (4 search processes,
+                                    variants 2:3,3:6,3:8,2:10, search box 60 ms / 150 expansions, improve every 6, tail
+                                    forecast, ratio 1.5 / 1.8, on-plan 0.15 u, gap factor 2)
+    nav/trip_search/{tripcore, tripcore3, tripcore4, tripcore8, group_opt, kmodel, worker}.py
+    tools/trip_models/{build_model.py, pack_model.py, build_all.sh}   the model build tools
+  Wiring (4 small edits): parallel_search._worker_main (workers attach when the parent did), tools/native_worker_bench.py
+  (attach before the planner imports, start_round per round, test switch --no-trip-search for a baseline arm),
+  tools/sim_bench/full_round.py (attach(sim=True): the sim keeps the settings its screens ran with).
+  Switch: env PQ_TRIP_SEARCH=0. A map without a model plays with the planner alone.
+  MODELS are not in the repo (4.6 GB for the ten hunt maps): folder C:/Users/doug/pq_trip_models (env PQ_TRIP_MODELS),
+  hard links to the tables built in pq_archive/day_2026-12-27/kmodel.
+  Check: one sim round (Duplex, spawn 31, 120 s) from the repo tree with the built-in package and from pq_cand2 with
+  --module triphook10_g0 and the sim environment: 1,875 decisions identical, 86 points, every hook counter equal.
+  tools/test_native_worker_bench.py: 5 tests pass.
+  NOT wired: real-time play (nav/marble_dynamics/realtime.py). It plans ahead from predicted states with a changing budget;
+  the trip search has never run there. It gets stack v2 (planner code) but not the trip search until that is tested.
+- r12 (bundle hook c6 against g0) STOPPED by me at 18:30 to free the real-game slot: 13 pairs, +1.5 +- 7.1 on twelve
+  (6 better, 6 worse; TreasureBox 247 -> 183, Concentric 114 -> 141) and Bowl +8. No clear gain: c6 is not promoted.
+  NEW REAL BEST FracturedIslands 156 (r12_E candidate, seed 738291564); CSV + Sheet updated 18:17.
+- Findings of the afternoon that stay open leads: about 11 percent of the plans the search processes find are never
+  forecast because the planner's own candidates use the decision up to its deadline (real/trace_class.py on r11: the legs
+  whose first result was dropped lose about 7 s a round); test copy kmodel/triphook10_c8.py reserves 18 ms for that forecast.
+- REAL campaign p1 started 18:31: the REPO working tree, trip search on (defaults, no environment) against
+  --no-trip-search, both arms from the repo root with the repo's bench; smoke (Duplex, 2 pairs), then seeds F on all ten
+  maps (launcher pq_archive/day_2026-12-27/real/native_repo1.sh).
+
+### 18:31 - 20:31 (12-28): REAL-GAME CHECK OF THE REPO WORKING TREE, campaign p1: +13.1 +- 2.2 on 22 pairs
+
+- Both arms from the repo root with the repo's own bench (tools/native_worker_bench.py), no T_* environment: trip search +
+  in-group optimizer ON (the defaults) against --no-trip-search; 6 workers a game; nothing sim-like alongside from 18:44
+  (my two sim rounds overlapped the two smoke pairs and were stopped).
+- All 22 pairs: 153.1 -> 166.3, +13.1 +- 2.2 (18 better, 4 worse). Ten-map seeds F alone (20 pairs): +14.75 +- 2.1.
+    map            seed 1        seed 2            map            seed 1        seed 2
+    Duplex         146 -> 174    153 -> 173        Concentric     130 -> 147    132 -> 140
+    CubeIsle       150 -> 156    150 -> 160        KOTM           154 -> 152    160 -> 154
+    Vortex         132 -> 141    130 -> 151        TreasureBox    186 -> 215    195 -> 216
+    Cragmire       158 -> 176    132 -> 158        Sprawl         169 -> 186    214 -> 220
+    Fractured      124 -> 142    138 -> 149        Bowl           141 -> 155    143 -> 167
+  Smoke (Duplex, the weak seed pair of every earlier smoke): 165 -> 161, 167 -> 165.
+  Falls a round 0.14 -> 0.05. No hook errors, no dead search process; counters like the tested hook's.
+- This is the first single measure of trip search + optimizer against stack v2 alone, and it was taken on the code as it
+  sits in the working tree. With stack v2's own +8.9 +- 2.1 (40 pairs against HEAD) the tree is about +22 a round over
+  HEAD 5f15ccd37 in the lockstep bench (two campaigns added; not one head-to-head).
+- NEW REAL BEST Concentric 147 (p1_F candidate, seed 640285917); CSV + Sheet updated 19:22.
+- Next: real-time check of the trip search (tools/realtime_bench.py through the test wrapper
+  pq_archive/day_2026-12-27/real/realtime_bench_trip.py; launcher real/rt_pair.sh), started 20:31 with Duplex.
+  Ready test hooks on top of the proven one: kmodel/triphook10_g1.py (reserved forecast window), g2 (airborne pickup tail).
+
+State: repo working tree = HEAD 5f15ccd37 + stack v2 + nav/trip_search + wiring (git status: 13 modified files, 2 new
+folders, this log). Verified in the real game from this tree (p1). Real-time play does not use the trip search yet.
+Nothing committed.

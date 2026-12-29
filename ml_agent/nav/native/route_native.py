@@ -11,6 +11,7 @@ import threading
 import numpy as np
 
 import nav.routing as RT
+import nav.terrain as TR
 from nav.native.marble_sim import _ptr
 
 _BUF = threading.local()   # per thread: the real-time server routes on two threads (realtime.py)
@@ -23,6 +24,8 @@ def register(sim):
         _SIMS.append(sim)
     RT.NATIVE_DISTANCE = distance
     RT.NATIVE_NAVIGATE = navigate_hook
+    TR.NATIVE_DIST_AT = dist_at
+    TR.NATIVE_VISIBLE_NODE = visible_node
 
 
 def _handle(terrain):
@@ -31,6 +34,38 @@ def _handle(terrain):
         if entry is not None and entry[1]['object'] is terrain:
             return sim.lib, entry[0]
     return None
+
+
+def dist_at(terrain, field, x, y, goal_xy, z):
+    """nav.terrain.NATIVE_DIST_AT: TerrainGrid.dist_at with a height through the compiled dist_at, or None for the Python
+    method (a terrain not registered with a simulator, a field that is not float32). The walk cell is computed in float64
+    when x and y are both NumPy float64, else in float32."""
+    if field.dtype != np.float32 or not field.flags.c_contiguous:
+        return None
+    h = _handle(terrain)
+    if h is None:
+        return None
+    lib, th = h
+    strong = 1 if (type(x) is np.float64 and type(y) is np.float64) else 0
+    return lib.ms_dist_at(th, _ptr(field), float(x), float(y), float(goal_xy[0]), float(goal_xy[1]), 1, float(z), strong)
+
+
+def visible_node(terrain, field, x, y, z):
+    """nav.terrain.NATIVE_VISIBLE_NODE: TerrainGrid.visible_node through the compiled visible_node: (kind, (k, j, i), value)
+    or None, or NotImplemented for the Python method."""
+    if field.dtype != np.float32 or not field.flags.c_contiguous:
+        return NotImplemented
+    h = _handle(terrain)
+    if h is None:
+        return NotImplemented
+    lib, th = h
+    out = getattr(_BUF, 'vnode', None)
+    if out is None:
+        out = _BUF.vnode = np.zeros(4, np.float64)
+    r = lib.ms_visible_node(th, _ptr(field), float(x), float(y), float(z), 1, _ptr(out))
+    if not r:
+        return None
+    return int(r), (int(out[0]), int(out[1]), int(out[2])), float(out[3])
 
 
 def distance(route, pos):

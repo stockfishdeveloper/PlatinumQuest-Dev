@@ -268,6 +268,7 @@ def _worker_main(cmd, res, init):
     try:
         sys.path[:0] = [p for p in init['sys_path'] if p not in sys.path]
         _load_overrides(init['overrides'])
+        from nav import trip_search; trip_search.attach_worker()      # 2026-12-28: the trip search follows the parent process
         import argparse
         a = argparse.Namespace(**init['args'])
         if init.get('setup'):

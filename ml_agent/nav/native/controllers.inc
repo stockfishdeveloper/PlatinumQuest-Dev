@@ -98,7 +98,13 @@ bool nearest_walkable(const Terrain& t, int j, int i, int radius, bool has_z, do
 // terrain._route_node (2026-10-25): this cell's level nearest z within t.route_tol, else the nearest neighbour (cell distance, then
 // height) with a floor within t.route_ntol of the marble's bottom (z - t.route_radius); heights compared in double, as the Python method
 // does with float()
-bool route_node(const Terrain& t, int j, int i, int radius, double z, int& bk, int& bj, int& bi) {
+// Route lookups on cut-off nodes (2026-12-27; terrain.route_lookup_mode(), set by ms_set_route_mode when a terrain is registered):
+// bit 1 (terrain.ROUTE_SKIP_CUT_OFF) = a cell whose chosen node has no finite field value is skipped (a marble on a node cut off from the
+// route network reads the nearest connected node of its own floor; before, "straight line + 5 u", 20-50 u below the true distance);
+// bit 2 (terrain.ROUTE_PIT_RULE) = dist_at's last resorts become the cheapest finite node within 3 cells plus a climb charge (a pit floor is
+// never nearer than its rim); bit 4 (terrain.ROUTE_VISIBLE_NODE) = visible_node below. 0 = the rules before 2026-12-27.
+static int g_route_mode = 7;
+bool route_node(const Terrain& t, int j, int i, int radius, double z, int& bk, int& bj, int& bi, const float* field = nullptr) {
     bool found = false; double b0 = 0, b1 = 0;
     for (int dj = -radius; dj <= radius; dj++) for (int di = -radius; di <= radius; di++) {
         int jj = j + dj, ii = i + di;
@@ -113,21 +119,96 @@ bool route_node(const Terrain& t, int j, int i, int radius, double z, int& bk, i
             if (d <= tol && (kb < 0 || d < db)) { kb = k; db = d; }
         }
         if (kb < 0) continue;
+        if (field && (g_route_mode & 1) && !std::isfinite(field[((size_t)kb * t.H + jj) * t.W + ii])) continue;
         double key0 = (double)(dj * dj + di * di);
         if (!found || key0 < b0 || (key0 == b0 && db < b1)) { found = true; bk = kb; bj = jj; bi = ii; b0 = key0; b1 = db; }
     }
     return found;
 }
 
+bool obstacle_sweep(Terrain& t, V3 start, V3 end, double radius);
+// g_route_mode bit 4 (terrain.visible_node, line for line): the node a marble at (x, y, z) reads. Its own node (the cell's level nearest z within route_tol)
+// when the marble stands on it and its value agrees with its same-floor neighbours (within 3 u); otherwise the cheapest finite node of the 3x3
+// neighbours whose floor is under the marble (within route_ntol of its bottom) and that the marble can roll straight to (no wall in a sphere
+// sweep at its height): value = that node's field + the distance to its centre. Returns 0 = no answer, 1 = own node, 2 = a neighbour.
+int visible_node(const Terrain& t, const float* field, int j, int i, double x, double y, double z, int& bk, int& bj, int& bi, double& val) {
+    const double inf = std::numeric_limits<double>::infinity(), bottom = z - t.route_radius;
+    int ok = -1; double od = 0;
+    if (in_grid(t, j, i)) for (int k = 0; k < t.KW; k++) {
+        float zk = wz(t, k, j, i);
+        if (!std::isfinite(zk)) continue;
+        double d = std::fabs((double)zk - z);
+        if (d <= t.route_tol && (ok < 0 || d < od)) { ok = k; od = d; }
+    }
+    const double own = (ok >= 0 && std::isfinite(fz(field, t, ok, j, i))) ? (double)fz(field, t, ok, j, i) : inf;
+    const bool on_own = ok >= 0 && std::fabs((double)wz(t, ok, j, i) - bottom) <= 0.6;   // the marble stands on its own node (a ramp's cell level is up to ~0.5 u off)
+    struct Cand { double v; int k, j, i; double cx, cy; } c[8]; int n = 0; double best = inf;
+    for (int dj = -1; dj <= 1; dj++) for (int di = -1; di <= 1; di++) {
+        if (!dj && !di) continue;
+        int jj = j + dj, ii = i + di;
+        if (!in_grid(t, jj, ii)) continue;
+        int kb = -1; double db = 0;
+        for (int k = 0; k < t.KW; k++) {
+            float zk = wz(t, k, jj, ii);
+            if (!std::isfinite(zk)) continue;
+            double d = std::fabs((double)zk - bottom);
+            if (d <= t.route_ntol && (kb < 0 || d < db)) { kb = k; db = d; }
+        }
+        if (kb < 0) continue;
+        float fv = fz(field, t, kb, jj, ii);
+        if (!std::isfinite(fv)) continue;
+        const double cx = (double)t.wxs[ii], cy = (double)t.wys[jj];
+        c[n] = {(double)fv + std::sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)), kb, jj, ii, cx, cy};
+        if (c[n].v < best) best = c[n].v;
+        n++;
+    }
+    if (std::isfinite(own) && (n == 0 || (on_own && own <= best + 3.0))) { bk = ok; bj = j; bi = i; val = own; return 1; }
+    if (n && t.map && !t.obstacle.empty()) {
+        for (int a = 1; a < n; a++) { Cand q = c[a]; int b = a - 1; while (b >= 0 && c[b].v > q.v) { c[b + 1] = c[b]; b--; } c[b + 1] = q; }   // ascending, stable
+        for (int a = 0; a < n; a++) {
+            if (on_own && c[a].v >= own) break;
+            if (!obstacle_sweep(const_cast<Terrain&>(t), V3{x, y, z}, V3{c[a].cx, c[a].cy, z}, t.clear_radius - 1e-6)) {
+                bk = c[a].k; bj = c[a].j; bi = c[a].i; val = c[a].v; return 2;
+            }
+        }
+    }
+    if (std::isfinite(own)) { bk = ok; bj = j; bi = i; val = own; return 1; }
+    return 0;
+}
+
 double dist_at(const Terrain& t, const float* field, double x, double y, double gx, double gy, bool has_z, double z, bool strong) {
     int j, i; cell_of(t, x, y, strong, strong, j, i);
+    if ((g_route_mode & 4) && t.route_tol > 0 && has_z) {
+        int vk, vj, vi; double vv;
+        if (visible_node(t, field, j, i, x, y, z, vk, vj, vi, vv)) return vv;
+    }
     if (t.route_tol > 0 && has_z) {
         int rk, rj, ri;
-        if (route_node(t, j, i, 2, z, rk, rj, ri) && std::isfinite(fz(field, t, rk, rj, ri)))
+        if (route_node(t, j, i, 2, z, rk, rj, ri, field) && std::isfinite(fz(field, t, rk, rj, ri)))
             return (double)fz(field, t, rk, rj, ri) + ((rj == j && ri == i) ? 0.0 : t.res);
     }
     int k = level_at(t, j, i, has_z, z);
     if (k >= 0 && std::isfinite(fz(field, t, k, j, i))) return (double)fz(field, t, k, j, i);
+    if ((g_route_mode & 2) && has_z && t.route_tol > 0) {
+        // the cheapest finite node within 3 cells: its value + the cells to it + a climb charge for a floor above the marble's bottom
+        // (as the climb edges: 4 u up to a 1.2 u hop, else 10 + 4 a unit)
+        bool any = false; double best = 0; const double bottom = z - t.route_radius;
+        for (int dj = -3; dj <= 3; dj++) for (int di = -3; di <= 3; di++) {
+            int jj = j + dj, ii = i + di;
+            if (!in_grid(t, jj, ii)) continue;
+            for (int kk = 0; kk < t.KW; kk++) {
+                float zk = wz(t, kk, jj, ii);
+                if (!std::isfinite(zk)) continue;
+                float fv = fz(field, t, kk, jj, ii);
+                if (!std::isfinite(fv)) continue;
+                double rise = (double)zk - bottom;
+                double v = (double)fv + t.res * std::sqrt((double)(dj * dj + di * di)) + (rise <= 0.35 ? 0.0 : rise <= 1.2 ? 4.0 : 10.0 + 4.0 * rise);
+                if (!any || v < best) { any = true; best = v; }
+            }
+        }
+        if (any) return best;
+        return py_hypot(x - gx, y - gy) + 5.0;
+    }
     int ck, cj, ci;
     if (nearest_walkable(t, j, i, 2, has_z, z, ck, cj, ci) && std::isfinite(fz(field, t, ck, cj, ci))) return (double)fz(field, t, ck, cj, ci) + t.res;
     return py_hypot(x - gx, y - gy) + 5.0;
@@ -268,8 +349,10 @@ bool path_waypoint(Terrain& t, const float* field, double mx, double my, P3 gem,
     const double lookahead = 12.0;
     int j, i; cell_of(t, mx, my, false, false, j, i);
     int k = level_at(t, j, i, has_mz, mz);
-    int rk, rj, ri;
-    if (t.route_tol > 0 && has_mz && route_node(t, j, i, 3, mz, rk, rj, ri) && std::isfinite(fz(field, t, rk, rj, ri))) {
+    int rk, rj, ri; double vv;
+    if ((g_route_mode & 4) && t.route_tol > 0 && has_mz && visible_node(t, field, j, i, mx, my, mz, rk, rj, ri, vv)) {
+        k = rk; j = rj; i = ri;   // the node the marble reads (visible_node)
+    } else if (t.route_tol > 0 && has_mz && route_node(t, j, i, 3, mz, rk, rj, ri, field) && std::isfinite(fz(field, t, rk, rj, ri))) {
         k = rk; j = rj; i = ri;   // 2026-10-25: start on the marble's own floor (terrain.ROUTE_LEVEL_TOL_U)
     } else if (k < 0 || !std::isfinite(fz(field, t, k, j, i))) {
         int ck, cj, ci;

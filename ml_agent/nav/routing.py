@@ -72,8 +72,12 @@ def path_waypoint(terrain, mx, my, field, gem, lookahead=LOOKAHEAD_U, mz=None):
     """Follow actual directed graph edges, then string-pull within the same floor route."""
     j, i = terrain.cell_of(mx, my)
     k = terrain.level_at(j, i, mz)
-    rn = terrain._route_node(j, i, mz, radius=3) if (_terrain_mod.ROUTE_LEVEL_TOL_U and mz is not None and hasattr(terrain, '_route_node')) else None
-    if rn is not None and np.isfinite(field[rn]):
+    on_floor = _terrain_mod.ROUTE_LEVEL_TOL_U and mz is not None and hasattr(terrain, '_route_node')
+    vn = terrain._visible_node(field, j, i, mx, my, mz) if (on_floor and _terrain_mod.ROUTE_VISIBLE_NODE and hasattr(terrain, '_visible_node')) else None
+    rn = terrain._route_node(j, i, mz, radius=3, field=field) if (on_floor and vn is None) else None
+    if vn is not None:
+        k, j, i = vn[1]       # 2026-12-27: the node the marble reads (terrain.ROUTE_VISIBLE_NODE)
+    elif rn is not None and np.isfinite(field[rn]):
         k, j, i = rn          # 2026-10-25: start on the marble's own floor (terrain.ROUTE_LEVEL_TOL_U)
     elif k < 0 or not np.isfinite(field[k, j, i]):
         c = terrain._nearest_walkable(j, i, radius=3, z=mz)

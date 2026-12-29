@@ -116,6 +116,21 @@ def room_share(terrain,position,below=0.):
     return min(1.,max(0.,(d-ROOM_NEAR_U)/(ROOM_FAR_U-ROOM_NEAR_U)))
 
 
+LOW_HOP=True            # 2026-12-27 (operator: raise average points; trip starts 1-2 s slower than the human's): a plan may END in a low hop:
+LOW_HOP_S=.4            # its free flight from the last state lands on floor (normal z > .4) within this many seconds, every tail state
+                        # under the settled speed limit. Before, the last four states had to sit within 0.10 u of floor: a plan that
+                        # rolls off a 2 u deck at 15 u/s and is still bouncing 0.3 u high at the 3 s horizon was rejected
+                        # (no_supported_continuation) and the walk around by the ramp won (Duplex sim 5150321/5 at 9.95 s: 5.4 s
+                        # slower by the planner's own estimate). The braking backup (check_backups) still checks the end.
+PREFIX_RESCUE=True      # 2026-12-27 (same directive): a travel plan rejected only because its END is not settled (in the air over a hole,
+                        # past an edge 3 s away) is cut back to its longest prefix that ends settled and judged again as '<label>_prefix'
+                        # (and PREFIX_BACK replies earlier as '<label>_prefix_b', braking room for the backup check). The plan is searched
+                        # again every decision, so its first second is what gets driven; before, the fixed 48-reply families threw away
+                        # every fast straight-line start whose third second crossed a hole and the slow walk around won.
+PREFIX_MIN_REPLIES=12   # the shortest prefix kept (0.77 s)
+PREFIX_STEP=4           # prefix ends tried every this many replies back from the plan's end
+PREFIX_BACK=8           # the second prefix ends this many replies before the first
+PREFIX_CANDIDATES=4     # at most this many rejected plans a search: the cheapest ones that cost less than the best valid plan
 FAST_SUPPORTED=False     # supported fast motion is judged by its checked continuation, not the 18 u/s settling threshold
 LAND_SHORT_ARRIVE=11.    # from their ground speed down to this (u/s) at LAND_SHORT_DECEL u/s^2 and roll in (Sprawl human demo: landed
 LAND_SHORT_DECEL=7.      # ~22 u short at ~29 u/s, first gem at 8 u/s; the aimed launches landing ON the gem overshot and rolled off)
@@ -608,6 +623,46 @@ def terminal_support(mesh,tail,terrain=None):
     return supported,stable,max(speeds,default=None)
 
 
+def low_hop(mesh,tail,terrain=None):
+    """LOW_HOP: the tail's states are under the settled speed limit and the free flight from the last one lands on floor within LOW_HOP_S."""
+    limit=SETTLE_MAX_SPEED;end=tail[-1]
+    if ROOM_FAR_U:limit+=(SETTLE_OPEN-limit)*room_share(terrain if terrain is not None else ROOM_TERRAIN,end['position'],float(end.get('radius',.19)))
+    if any(np.linalg.norm(s['velocity'])>=limit for s in tail):return False
+    from nav.marble_dynamics.ballistic import coarse_landing
+    try:coarse=coarse_landing(mesh,end,None,max_s=LOW_HOP_S+.07)
+    except (KeyError,TypeError,IndexError):return False
+    return bool(coarse.get('hit') and coarse.get('floor_like') and coarse.get('t',9.)<=LOW_HOP_S)
+
+
+def prefix_rescue(engine,route,dynamics,gem,pairs,target_item):
+    """PREFIX_RESCUE: settled prefixes of the cheapest travel plans rejected for an unsettled end, assessed as candidates."""
+    costs=[i['cost'] for i,r in pairs if i['rejected'] is None and r is not None and math.isfinite(i.get('cost',math.inf))]
+    bar=min(costs) if costs else math.inf;terrain=getattr(route,'terrain',None)
+    rej=[(i,r) for i,r in pairs if i['rejected']=='no_supported_continuation' and r is not None and i.get('possible_pickup_interval') is None
+         and 'proposal_replies' not in i and math.isfinite(i.get('cost',math.inf)) and i['cost']<bar and not r.get('failure')]
+    rej.sort(key=lambda p:p[0]['cost']);out=[]
+    for info,roll in rej[:PREFIX_CANDIDATES]:
+        states=roll['states'];n=min(len(roll['proposed']),len(roll['controls']),len(states)-1);k=n-PREFIX_STEP;found=None
+        while k>=PREFIX_MIN_REPLIES:
+            tail=[states[q] for q in range(k-3,k+1)]
+            if terminal_support(engine.mesh,tail,terrain)[1] or (LOW_HOP and low_hop(engine.mesh,tail,terrain)):found=k;break
+            k-=PREFIX_STEP
+        if found is None:continue
+        native=roll.get('native_states');idx=getattr(states,'idx',None)
+        for kk,tag in ((found,'_prefix'),(found-PREFIX_BACK,'_prefix_b')):
+            if kk<PREFIX_MIN_REPLIES:continue
+            tr=dict(roll,states=states[:kk+1],controls=roll['controls'][:kk],proposed=roll['proposed'][:kk],failure=None,ambiguous_intervals=[],
+                    requested_replies=kk,stopped_on_ambiguity=False)
+            if native is not None:
+                try:tr['native_states']=native[:(int(idx[kk]) if idx is not None else 4*kk)+1]
+                except (TypeError,IndexError):tr['native_states']=None
+            checked=assess(engine,route,dynamics,gem,tr,str(info['label'])+tag,target_item)
+            checked.update(evaluated_replies=kk,requested_replies=kk,stopped_on_ambiguity=False,prefix_of=info['label'],prefix_replies=kk,
+                           forecast_s=kk*.064)
+            out.append((checked,tr))
+    return out
+
+
 def _tick_arrays(native):
     """(positions, velocities) of a forecast's 16 ms tick states: compiled rows (nav/native NativeRows) or state dicts."""
     rows=getattr(native,'rows',None)
@@ -719,7 +774,7 @@ def assess(engine,route,dynamics,gem,rollout,label,target_item=None,routed=True,
                 turn=float(d.sum());cost+=TRAVEL_TURN_U_PER_RAD*turn
                 if penalty_why is None:penalty_why={}
                 penalty_why['turn_rad']=round(turn,2)
-    tail=states[-4:]
+    tail=states[-4:];low_hop_end=False
     global ROOM_TERRAIN
     if ROOM_FAR_U and getattr(route,'terrain',None) is not None:ROOM_TERRAIN=route.terrain
     supported,stable,normal_speed=terminal_support(engine.mesh,tail,getattr(route,'terrain',None))
@@ -729,6 +784,9 @@ def assess(engine,route,dynamics,gem,rollout,label,target_item=None,routed=True,
     if (SS_RIDE and not stable and supported and normal_speed is not None and normal_speed<2. and 'use' in str(label)
             and int(dynamics['native']['state']['held'])==2):
         stable=True   # 2026-10-24 SS_RIDE: a Super Speed plan may end above 18 u/s on the floor (the braking backup still checks edges)
+    if LOW_HOP and not stable and len(tail)>=4 and not rollout['failure']:
+        stable=low_hop(engine.mesh,tail,getattr(route,'terrain',None))
+        if stable:low_hop_end=True
     reason=None
     if rollout['failure']:reason='prediction_failure'
     elif rollout['ambiguous_intervals']:reason='contact_ambiguity'
@@ -749,6 +807,7 @@ def assess(engine,route,dynamics,gem,rollout,label,target_item=None,routed=True,
                 maximum_tail_normal_speed_u_per_s=normal_speed,
                 continuation_s=min(3,len(states)-1)*.064,possible_pickup_interval=pickup,
                 ambiguous_intervals=rollout['ambiguous_intervals'],failure=rollout['failure'])
+    if low_hop_end:info['low_hop_end']=True
     if 'post_u' in detail:info['through_post_u']=float(detail['post_u'])
     if 'spawn_value' in detail:info['spawn_value']=detail['spawn_value']
     if 't_next' in detail:info['t_next_s']=round(float(detail['t_next']),3)   # TIME_COST: estimated time to the tour's next gem
@@ -1550,6 +1609,9 @@ def search(engine,route,dynamics,raw,gem,navigator,horizon=40,warm=None,brake_re
         except PlanningBudgetExceeded:
             if not getattr(engine,'use_completed_candidates_on_timeout',False):raise
             for info,_ in pairs:info['search_stopped_at_deadline']=True
+    if (PREFIX_RESCUE and not exhausted and not gap_run and not getattr(engine,'crossing_phase',False)
+            and not getattr(engine,'_light_search',False) and not getattr(engine,'_two_level_active',False)):
+        pairs+=prefix_rescue(engine,route,dynamics,gem,pairs,target_item)
     apply_crossing_landing(pairs,engine)
     apply_blast_gain(pairs,target_item)
     apply_blast_value(pairs,blast_meter_value(dynamics),float(getattr(engine,'blast_value_u',10.) if getattr(engine,'blast_value_u',None) is not None else 10.),float(getattr(engine,'blast_floor_u',0.) if getattr(engine,'blast_floor_u',None) is not None else 0.))

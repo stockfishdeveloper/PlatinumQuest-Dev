@@ -98,6 +98,7 @@ def main():
     parser.add_argument('--candidate-workers',type=int,default=8)
     parser.add_argument('--fixed-lead',type=int,default=3)
     parser.add_argument('--order-min-left-s',type=float,default=.35)
+    parser.add_argument('--no-trip-search',action='store_true',help='baseline arm of a paired check: the planner without nav/trip_search')
     own,remaining=parser.parse_known_args()
     scan=argparse.ArgumentParser(add_help=False)
     scan.add_argument('--output',type=Path,required=True)
@@ -116,6 +117,10 @@ def main():
     output.parent.mkdir(parents=True,exist_ok=True)
     source=Path(__file__).resolve();fingerprint=sha(source)
     wrapper_bytes=source.read_bytes()
+    import os
+    from nav import trip_search
+    if own.no_trip_search:os.environ['PQ_TRIP_SEARCH']='0'
+    trip_search.attach()      # 2026-12-28: before the planner imports below (it wraps worker_init); None when switched off
     from nav.marble_dynamics import reliability_eval as re,search as search
     from nav.marble_dynamics.parallel_search import ParallelEvaluator,worker_init,module_globals
     from nav.collision.mesh import atomic_json
@@ -131,7 +136,7 @@ def main():
     re.ORDER_MIN_LEFT_S=own.order_min_left_s
     forwarded=remaining+['--search-budget-s',str(budget),'--stall-budget-s',str(budget)]
     declaration=dict(schema='native_candidate_workers_v1',wrapper=str(source),wrapper_sha256=fingerprint,
-        candidate_workers=own.candidate_workers,fixed_lead=own.fixed_lead,budget_s=budget,
+        candidate_workers=own.candidate_workers,fixed_lead=own.fixed_lead,budget_s=budget,trip_search=trip_search.enabled(),
         order_min_left_s=own.order_min_left_s,
         preparation_source=str(preparation_source),preparation_sha256=preparation_fingerprint,
         noncharging_start='Natural neutral GO, then cadence restore; unspun and paired, not exact live deployment',
@@ -144,6 +149,7 @@ def main():
     def observe_round(name,seed,round_index):
         if sha(source)!=fingerprint:raise RuntimeError('Wrapper changed during evaluation')
         observed.append(dict(map=name,seed=seed,round=round_index,globals=module_globals()))
+        trip_search.start_round(name)      # the map's motion model, before this round's worker pool is built
         atomic_json(output/'wrapper_runtime.json',dict(rounds=observed))
 
     old_argv=sys.argv

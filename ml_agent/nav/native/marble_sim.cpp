@@ -666,7 +666,19 @@ int step(Map& m, State& s, const Move& move, int dt_ms, std::vector<Event>& even
 }  // namespace
 
 // ------------------------------------------------------------------ C API
-DLL int ms_abi() { return 14; }
+DLL int ms_abi() { return 15; }   // 15 (2026-12-27): route lookups on cut-off nodes (g_route_mode, visible_node)
+DLL void ms_set_route_mode(int mode) { g_route_mode = mode; }   // terrain.route_lookup_mode() (see controllers.inc)
+DLL int ms_get_route_mode() { return g_route_mode; }
+// visible_node for Python callers (TerrainGrid.visible_node, crossings.reachable): returns 0 = none, 1 = own node, 2 = a neighbour; out = {k, j, i, value}
+DLL int ms_visible_node(void* th, const float* field, double x, double y, double z, int strong, double* out) {
+    const Terrain& t = *(Terrain*)th;
+    if (!(t.route_tol > 0)) return 0;
+    int j, i; cell_of(t, x, y, strong != 0, strong != 0, j, i);
+    int vk, vj, vi; double vv;
+    int r = visible_node(t, field, j, i, x, y, z, vk, vj, vi, vv);
+    if (r) { out[0] = vk; out[1] = vj; out[2] = vi; out[3] = vv; }
+    return r;
+}
 DLL int ms_state_size() { return S_SIZE; }
 
 DLL void* ms_create(int ntri, const double* tri, const double* source, const double* planes, const uint8_t* boundary,

@@ -104,6 +104,23 @@ ROUTE_LEVEL_TOL_U = 1.5   # ON 2026-11-29 (operator; with reliability_eval.BUDGE
                           # sat on a level 1.5-16 u off: at a wall's foot the cell may hold only the wall top). 0 = before.
 ROUTE_NEIGHBOR_TOL_U = 0.35   # ... a neighbour's floor counts when the marble's bottom (z - ROUTE_RADIUS_U) is within this of it: standing
 ROUTE_RADIUS_U = 0.19         # on it, not flying past a ledge (any level within 1.5 u, flights included: sim Concentric / Vortex +14 %)
+ROUTE_SKIP_CUT_OFF = True     # 2026-12-27 (route lookups at cut-off cells): _route_node given the goal field skips a cell whose chosen node has no
+                              # finite value: dist_at and routing.path_waypoint read the nearest CONNECTED node of the marble's own floor. Before, a
+                              # marble on a node cut out of the walk graph (a fringe cell whose centre hangs over the void, a cell beside a wall)
+                              # got the straight line + 5 u, 20-50 u below the true route distance: stepping onto such a cell read as progress.
+ROUTE_PIT_RULE = True         # ... dist_at's last resort is the cheapest finite node within 3 cells + the cells to it + a climb charge for a
+                              # floor above the marble's bottom (4 u up to a 1.2 u hop, else 10 + 4 a unit of rise, as the climb edges): a pit
+                              # floor is never nearer than its rim
+ROUTE_VISIBLE_NODE = True     # ... the node a marble reads is the one it STANDS on, or the cheapest same-floor neighbour it can roll straight to
+                              # (visible_node, standing_node): a marble on the floor beside a raised pad no longer reads as on the pad
+                              # (crossings staged hops it could never start), and a walkable goal is no longer staged as a crossing
+NATIVE_DIST_AT = None         # TerrainGrid.dist_at / visible_node on a terrain registered with the compiled simulator
+NATIVE_VISIBLE_NODE = None    # (nav/native/route_native.py; exact, None = the Python methods)
+
+
+def route_lookup_mode():
+    """The three switches above as the compiled planner's mode bits (nav/native/controllers.inc g_route_mode)."""
+    return (1 if ROUTE_SKIP_CUT_OFF else 0) | (2 if ROUTE_PIT_RULE else 0) | (4 if ROUTE_VISIBLE_NODE else 0)
 JUMP_COST = 1.2       # 1.5 -> 1.2 on 2026-09-23 (HANDOFF 28.27): a jump edge is priced as its measured flight
                       # (0.76 s, about the rolling time for the same distance) plus a landing loss. At 1.5 the
                       # hypotenuse of a 7+7 u corner (10 u x 1.5 = 15) still lost to walking the legs (14).
@@ -462,10 +479,12 @@ class TerrainGrid(TerrainMap):
                     best, bd = (int(k), jj, ii), key
         return best
 
-    def _route_node(self, j, i, z, radius=2):
+    def _route_node(self, j, i, z, radius=2, field=None):
         """The node (k, jj, ii) for a marble at height z over walk cell (j, i): this cell's level nearest z when within
         ROUTE_LEVEL_TOL_U, else the nearest neighbouring cell (by cell distance, then height) with a floor within ROUTE_NEIGHBOR_TOL_U
-        of the marble's bottom; None when neither. Heights compared in float64 (nav/native/controllers.inc route_node)."""
+        of the marble's bottom; None when neither. Heights compared in float64 (nav/native/controllers.inc route_node).
+        With a goal field (ROUTE_SKIP_CUT_OFF) a cell whose chosen node has no finite value is passed over."""
+        skip = field is not None and ROUTE_SKIP_CUT_OFF
         best, bd = None, None
         for dj in range(-radius, radius + 1):
             for di in range(-radius, radius + 1):
@@ -485,23 +504,158 @@ class TerrainGrid(TerrainMap):
                         kb, db = k, d
                 if kb < 0:
                     continue
+                if skip and not np.isfinite(field[kb, jj, ii]):
+                    continue
                 key = (dj * dj + di * di, db)
                 if bd is None or key < bd:
                     best, bd = (kb, jj, ii), key
         return best
 
+    def _visible_node(self, field, j, i, x, y, z):
+        """ROUTE_VISIBLE_NODE (nav/native/controllers.inc visible_node, line for line): the node a marble at (x, y, z) over walk
+        cell (j, i) reads, as (kind, (k, j, i), value), or None. Its own node (the cell's level nearest z within ROUTE_LEVEL_TOL_U)
+        when the marble stands on it and its value agrees with its same-floor neighbours (within 3 u): kind 1. Otherwise the
+        cheapest finite node of the 3x3 neighbours whose floor is under the marble (within ROUTE_NEIGHBOR_TOL_U of its bottom) and
+        that the marble can roll straight to (no wall in a sphere sweep at its height): kind 2, value = that node's field + the
+        distance to its centre."""
+        inf = math.inf
+        x, y, z = float(x), float(y), float(z)
+        bottom = z - ROUTE_RADIUS_U
+        levels = self.walk_z.shape[0]
+        ok, od = -1, 0.0
+        if self.in_walk_grid(j, i):
+            for k in range(levels):
+                zk = float(self.walk_z[k, j, i])
+                if not math.isfinite(zk):
+                    continue
+                d = abs(zk - z)
+                if d <= ROUTE_LEVEL_TOL_U and (ok < 0 or d < od):
+                    ok, od = k, d
+        own = float(field[ok, j, i]) if ok >= 0 and np.isfinite(field[ok, j, i]) else inf
+        on_own = ok >= 0 and abs(float(self.walk_z[ok, j, i]) - bottom) <= 0.6   # stands on its own node (a ramp's cell level is up to ~0.5 u off)
+        cands, best = [], inf
+        for dj in (-1, 0, 1):
+            for di in (-1, 0, 1):
+                if not dj and not di:
+                    continue
+                jj, ii = j + dj, i + di
+                if not self.in_walk_grid(jj, ii):
+                    continue
+                kb, db = -1, 0.0
+                for k in range(levels):
+                    zk = float(self.walk_z[k, jj, ii])
+                    if not math.isfinite(zk):
+                        continue
+                    d = abs(zk - bottom)
+                    if d <= ROUTE_NEIGHBOR_TOL_U and (kb < 0 or d < db):
+                        kb, db = k, d
+                if kb < 0:
+                    continue
+                fv = field[kb, jj, ii]
+                if not np.isfinite(fv):
+                    continue
+                cx, cy = float(self.wxs[ii]), float(self.wys[jj])
+                v = float(fv) + math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy))
+                cands.append((v, kb, jj, ii, cx, cy))
+                if v < best:
+                    best = v
+        if math.isfinite(own) and (not cands or (on_own and own <= best + 3.0)):
+            return 1, (ok, j, i), own
+        clearance = getattr(self, 'ground_clearance', None)
+        clearance = getattr(clearance, 'original', clearance)
+        if cands and clearance is not None:
+            cands.sort(key=lambda c: c[0])   # ascending, stable
+            start = np.array([x, y, z])
+            for v, kb, jj, ii, cx, cy in cands:
+                if on_own and v >= own:
+                    break
+                if clearance.mesh.sweep_sphere(start, np.array([cx, cy, z]), clearance.radius - 1e-6) is None:
+                    return 2, (kb, jj, ii), v
+        if math.isfinite(own):
+            return 1, (ok, j, i), own
+        return None
+
+    def visible_node(self, field, x, y, z):
+        """_visible_node for a marble at world (x, y, z) (the walk cell computed in float64), or None; None too when
+        ROUTE_VISIBLE_NODE or ROUTE_LEVEL_TOL_U is off."""
+        if not (ROUTE_VISIBLE_NODE and ROUTE_LEVEL_TOL_U) or z is None:
+            return None
+        if NATIVE_VISIBLE_NODE is not None:
+            r = NATIVE_VISIBLE_NODE(self, field, x, y, z)
+            if r is not NotImplemented:
+                return r
+        j, i = self.cell_of(np.float64(x), np.float64(y))
+        return self._visible_node(field, j, i, x, y, z)
+
+    def standing_node(self, position):
+        """The node whose floor the marble stands on: a level within ROUTE_NEIGHBOR_TOL_U of its bottom (z - ROUTE_RADIUS_U) in
+        its own cell, else in the 3x3 neighbour cells (nearest centre first); None when it stands on none of them (in the air,
+        or no z)."""
+        if position is None or len(position) < 3 or position[2] is None:
+            return None
+        x, y, z = float(position[0]), float(position[1]), float(position[2])
+        bottom = z - ROUTE_RADIUS_U
+        j, i = self.cell_of(x, y)
+        best, bk = None, None
+        for dj in (-1, 0, 1):
+            for di in (-1, 0, 1):
+                jj, ii = j + dj, i + di
+                if not self.in_walk_grid(jj, ii):
+                    continue
+                zs = self.walk_z[:, jj, ii]
+                for k in range(zs.shape[0]):
+                    zk = float(zs[k])
+                    if not math.isfinite(zk):
+                        continue
+                    d = abs(zk - bottom)
+                    if d > ROUTE_NEIGHBOR_TOL_U:
+                        continue
+                    key = (0 if (dj == 0 and di == 0) else 1, math.hypot(x - float(self.wxs[ii]), y - float(self.wys[jj])), d)
+                    if bk is None or key < bk:
+                        bk, best = key, (int(k), jj, ii)
+        return best
+
     def dist_at(self, field, x, y, goal_xy, z=None):
         """Path distance to the goal from world (x, y[, z]); falls back to straight-line + 5 u off the walkable grid."""
+        if NATIVE_DIST_AT is not None and z is not None:
+            d = NATIVE_DIST_AT(self, field, x, y, goal_xy, z)
+            if d is not None:
+                return d
         j, i = self.cell_of(x, y)
+        if ROUTE_VISIBLE_NODE and ROUTE_LEVEL_TOL_U and z is not None:
+            v = self._visible_node(field, j, i, x, y, z)
+            if v is not None:
+                return v[2]
         if ROUTE_LEVEL_TOL_U and z is not None:
             # 2026-10-25: the node on the marble's own floor (this cell or a neighbour), never a level far above or below it in
             # the same cell (a marble on the floor at a wall's foot read as standing on the wall top 8 u up: TreasureBox (42, 60))
-            c = self._route_node(j, i, z)
+            c = self._route_node(j, i, z, field=field)
             if c is not None and np.isfinite(field[c]):
                 return float(field[c]) + (0.0 if (c[1], c[2]) == (j, i) else self.walk_res)
         k = self.level_at(j, i, z)
         if k >= 0 and np.isfinite(field[k, j, i]):
             return float(field[k, j, i])
+        if ROUTE_PIT_RULE and z is not None and ROUTE_LEVEL_TOL_U:
+            best, bottom = None, float(z) - ROUTE_RADIUS_U
+            for dj in range(-3, 4):
+                for di in range(-3, 4):
+                    jj, ii = j + dj, i + di
+                    if not self.in_walk_grid(jj, ii):
+                        continue
+                    for kk in range(self.walk_z.shape[0]):
+                        zk = self.walk_z[kk, jj, ii]
+                        if not np.isfinite(zk):
+                            continue
+                        fv = field[kk, jj, ii]
+                        if not np.isfinite(fv):
+                            continue
+                        rise = float(zk) - bottom
+                        v = float(fv) + self.walk_res * math.sqrt(float(dj * dj + di * di)) + (0.0 if rise <= 0.35 else 4.0 if rise <= 1.2 else 10.0 + 4.0 * rise)
+                        if best is None or v < best:
+                            best = v
+            if best is not None:
+                return best
+            return float(math.hypot(x - goal_xy[0], y - goal_xy[1])) + 5.0
         c = self._nearest_walkable(j, i, radius=2, z=z)
         if c is not None and np.isfinite(field[c]):
             return float(field[c]) + self.walk_res

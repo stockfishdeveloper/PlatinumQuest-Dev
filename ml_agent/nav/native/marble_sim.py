@@ -33,7 +33,7 @@ class NativeSim:
         self.lib = ctypes.CDLL(str(dll or DEFAULT_DLL))
         L = self.lib
         L.ms_abi.restype = ctypes.c_int
-        if L.ms_abi() != 14:   # 14: short-landing controls (Q_SIZE 64)
+        if L.ms_abi() != 15:   # 15 (2026-12-27): route lookups on cut-off nodes (ms_set_route_mode, ms_visible_node); 14: short-landing controls (Q_SIZE 64)
             raise ValueError('Incompatible marble_sim ABI')
         L.ms_state_size.restype = ctypes.c_int
         if L.ms_state_size() != S_SIZE:
@@ -65,6 +65,8 @@ class NativeSim:
         L.ms_path_waypoint.restype = I; L.ms_path_waypoint.argtypes = [_P, _P, D, D, _P, I, D, _P]
         L.ms_path_waypoint_s.restype = I; L.ms_path_waypoint_s.argtypes = [_P, _P, D, D, _P, I, D, _P, I]   # ABI 15: + strong flag
         L.ms_dist_at.restype = D; L.ms_dist_at.argtypes = [_P, _P, D, D, D, D, I, D, I]
+        L.ms_set_route_mode.restype = None; L.ms_set_route_mode.argtypes = [I]
+        L.ms_visible_node.restype = I; L.ms_visible_node.argtypes = [_P, _P, D, D, D, I, _P]
         L.ms_segment_clear.restype = I; L.ms_segment_clear.argtypes = [_P, _P, _P]
         L.ms_raycast.restype = I; L.ms_raycast.argtypes = [_P, _P, _P, I, _P]   # ABI 15: CollisionMap.raycast (nav/collision/mesh.py)
         L.ms_translated.argtypes = [_P, _P, _P, _P, _P]
@@ -159,6 +161,7 @@ class NativeSim:
             self.lib.ms_terrain_set_edge(handle, _ptr(arr('edge', edge, np.float32)))
         import nav.terrain as _T   # route lookups on the marble's own floor (terrain.ROUTE_LEVEL_TOL_U; read now, so a --set applies)
         self.lib.ms_terrain_set_route_tol(handle, float(_T.ROUTE_LEVEL_TOL_U), float(_T.ROUTE_NEIGHBOR_TOL_U), float(_T.ROUTE_RADIUS_U))
+        self.lib.ms_set_route_mode(int(_T.route_lookup_mode()))   # one setting for the process (terrain.ROUTE_SKIP_CUT_OFF / ROUTE_PIT_RULE / ROUTE_VISIBLE_NODE)
         if hasattr(self.lib, 'ms_terrain_set_room'):   # open-floor rule: the travel top rises with the room at the marble (read now, so a --set applies)
             import nav.marble_dynamics.search as _S
             self.lib.ms_terrain_set_room(handle, float(_S.ROOM_NEAR_U), float(_S.ROOM_FAR_U), float(_S.TRAVEL_OPEN))

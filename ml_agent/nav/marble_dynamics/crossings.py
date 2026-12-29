@@ -14,6 +14,8 @@ import math
 
 import numpy as np
 
+import nav.terrain as _T
+
 MAX_GAP_U = 14.0         # operator 10-14: every Fractured gap is crossable with jump + blast; the physics forecast decides
 MAX_RISE_U = 6.5         # a jump (1.4 u) plus a full Blast rose 6-7 u in the 10-14 journals; the physics forecast decides
 CLIMB_RISE_U = 1.5       # above this rise (STEP_UP) the crossing is a climb: it needs no hole and may need Blast charge
@@ -59,6 +61,12 @@ GAP_STAGING_FAILS = 24       # this many decisions in a row (v2, 10-27; ~1.5 s; 
                              # the marble was still arriving) with the marble at the run-up point (within GAP_STAGING_NEAR_U): from there the run
 GAP_STAGING_NEAR_U = 1.5     # cannot get faster (sim Fractured 2508: 8 s at the run-up point of an 8.2 u gap, then the 400-call give-up)
 GAP_COMMIT_PAST_U = 1.5      # past the lip, an active gap crossing stays in its cross phase until this far beyond the far edge
+GAP_LANDED_BACK_U = 0.6      # 2026-12-27: ... or until touchdown: past the far edge (this far before the landing cell's centre) and standing on
+                             # a floor, the crossing is released and the goal is staged afresh. Before, a marble that landed and stopped
+                             # short of GAP_COMMIT_PAST_U (a Blast jump up onto a raised platform lands slowly, just past the edge) stayed in
+                             # the cross phase, where only run-and-jump plans are searched: none exists for a marble already across, and
+                             # the no-plan fallback sent it back to the run-up point on the launch side (sim Concentric gem (26, -14, 4):
+                             # 0.9 u from the gem, then back down, twice, then a rescue; 8 of 25 pickups of that gem cost 11 s each)
 GAP_SMALL_MAX_RISE_U = 0.5   # with search.GAP_RUN a gap narrower than GAP_STAGE_MIN_U is staged when it rises at most this much
 ROUTE_CLIMBS = True          # 2026-10-25 (with geometry_route.CLIMB_EDGES): when the route to the goal goes up a climb edge within
 ROUTE_CLIMB_U = 20.0         # this much route length, the climb skill stages a climb onto that edge's upper floor (a gem behind a ledge)
@@ -110,7 +118,18 @@ class Crossings:
         self.gaps = None          # GAP_ROUTES: gap_links.GapLinks of this terrain, built on first use
         self.climb_kit = None     # climbs.ClimbSkill of this terrain, built on first use (self.climbs is the old opt-in climb flag)
 
+    def _standing(self, position):
+        """The node the marble stands on (terrain.ROUTE_VISIBLE_NODE, TerrainGrid.standing_node), or None. Before 2026-12-27 the
+        lookups below took the nearest cell's level nearest the marble's centre: a marble on the floor beside a small raised pad
+        read as on the pad, and a hop off the pad was staged that it could never start (it dithered at the pad's side)."""
+        if not _T.ROUTE_VISIBLE_NODE or not hasattr(self.terrain, 'standing_node'):
+            return None
+        return self.terrain.standing_node(position)
+
     def component_at(self, position, radius=3):
+        n = self._standing(position)
+        if n is not None:
+            return int(self.component_grid[n])
         j, i = self.terrain.cell_of(position[0], position[1])
         # Under a ledge or against a wall the nearest walkable cell can be a few
         # cells away; widen the search before giving up.
@@ -123,6 +142,9 @@ class Crossings:
 
     def node_near(self, position, radius=6, dz=1.5):
         """Nearest walk node at the marble's height (within dz), or None."""
+        n = self._standing(position)
+        if n is not None:
+            return n
         t = self.terrain
         j, i = t.cell_of(position[0], position[1])
         best, bd = None, None
@@ -154,7 +176,13 @@ class Crossings:
         if getattr(self.terrain, 'climb_edges', None):
             field = self.walk_field(goal)   # the route field also climbs (geometry_route.CLIMB_EDGES): walking is the walk-only graph
         node = self.node_near(position)
-        return node is not None and bool(np.isfinite(field[node]))
+        if node is not None and bool(np.isfinite(field[node])):
+            return True
+        # 2026-12-27: also when the marble stands beside a cut-off node but can roll straight to a connected node of its own
+        # floor (TerrainGrid.visible_node); before, a walkable goal was staged as a crossing from there
+        if _T.ROUTE_VISIBLE_NODE and len(position) > 2 and position[2] is not None and hasattr(self.terrain, 'visible_node'):
+            return self.terrain.visible_node(field, position[0], position[1], position[2]) is not None
+        return False
 
     def walk_field(self, goal):
         """Walk-only distance field to the goal (the walking graph without climb edges)."""
@@ -765,6 +793,13 @@ class Crossings:
                     return (land[0], land[1], land[2], value, extra), 'cross', active
             self.active = None
             active = None
+        if active is not None and active.get('gap_route'):
+            u = np.asarray(active['direction'], dtype=float); launch = np.asarray(active['launch'][:2], dtype=float)
+            along = float((np.asarray(position[:2], dtype=float) - launch) @ u)
+            edge = float((np.asarray(active['land'][:2], dtype=float) - launch) @ u)
+            if along >= edge - GAP_LANDED_BACK_U and self._standing(position) is not None:
+                self.active = None      # touchdown (GAP_LANDED_BACK_U)
+                active = None
         if active is not None:
             u = np.asarray(active['direction'])
             rel = np.asarray(position[:2]) - np.asarray(active['launch'][:2])

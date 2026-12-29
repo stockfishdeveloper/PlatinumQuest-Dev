@@ -334,10 +334,13 @@ def main():
         name, path = spec.split('=', 1); full = 'nav.marble_dynamics.' + name
         s = importlib.util.spec_from_file_location(full, path); mod = importlib.util.module_from_spec(s)
         sys.modules[full] = mod; s.loader.exec_module(mod)
+    from nav import trip_search
+    trip_search.attach(sim=True)      # 2026-12-28: the trip search with its sim settings (env PQ_TRIP_SEARCH=0 = the planner alone)
     W.install_virtual_clock()
     W.apply_settings(o.set)
     a = W.planner_args(o.map, budget_s=o.budget, pflags=o.pflag, legacy=o.legacy_flags)
     terrain, engine = W.setup(a, o.map, native=True, native_step_us=o.native_step_us)
+    trip_search.start_round(o.map)
     W.apply_settings(o.set)
     mission = H.MissionHunt(o.map)
     rows = W.load_journal(W.journal_path(o.pool, o.map, o.seed))

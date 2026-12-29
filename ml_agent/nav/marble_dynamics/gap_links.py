@@ -19,6 +19,8 @@ from collections import OrderedDict
 
 import numpy as np
 
+import nav.terrain as _T
+
 JUMP_VZ = 7.5            # u/s: the marble's jumpImpulse
 GRAVITY = 20.            # u/s^2
 AIR_ACC = 5.             # u/s^2: airAcceleration (the stick pushes the marble forward in flight)
@@ -304,6 +306,10 @@ class GapLinks:
     def node_near(self, position, radius=3, dz=1.5):
         """Walk node under the position at its height (within dz), or None."""
         t = self.terrain
+        if _T.ROUTE_VISIBLE_NODE and hasattr(t, 'standing_node'):   # 2026-12-27: the node the marble stands on (see crossings._standing)
+            n = t.standing_node(position)
+            if n is not None:
+                return int(t._node_idx[n])
         j, i = t.cell_of(position[0], position[1])
         c = t._nearest_walkable(j, i, radius=radius, z=position[2])
         if c is None or abs(float(t.walk_z[c]) - float(position[2])) > dz:
