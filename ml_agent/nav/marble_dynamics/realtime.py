@@ -217,6 +217,11 @@ class World:
     worker pool, built exactly as reliability_eval.main() builds them for a pool round."""
 
     def __init__(self, name):
+        # 2026-12-29: full machine speed for this process (nav/host_power.py), and the trip search (nav/trip_search): attached
+        # before the planner imports, the map's model loaded before the worker pool below is built
+        from nav.host_power import full_speed
+        from nav import trip_search
+        full_speed(); trip_search.attach(); trip_search.start_round(name)
         import nav.marble_dynamics.reliability_eval as RE
         import nav.marble_dynamics.gem_demo as GD
         _install_pick_hook()
@@ -335,10 +340,14 @@ class World:
         if SEARCH_WORKERS:
             from nav.marble_dynamics.parallel_search import ParallelEvaluator, worker_init
             engine.parallel = ParallelEvaluator(SEARCH_WORKERS, worker_init(a, name))
+            self.trip_pool = trip_search.pool_token(); trip_search.warm_up(self.trip_pool)   # its search processes start now
         log('%s: planner ready in %.1f s (%d search workers)' % (name, time.perf_counter() - t0, SEARCH_WORKERS))
 
     def controller(self):
         from nav.marble_dynamics.reliability_eval import ContinuousController
+        from nav import trip_search
+        trip_search.start_round(self.name, keep_processes=True)   # before every round: the last round's plans cleared
+        if self.engine.parallel is not None: trip_search.warm_up(self.trip_pool)
         c = ContinuousController(self.terrain, self.engine, self.args.checkpoint, self.args, 'physics_plan')
         e = self.engine
         if e.parallel is not None:
@@ -759,6 +768,8 @@ def setup_round(env, world_name=None):
     """Control words for a real-time round: real-time frames first, then 16 ms physics frames, a 64 ms decision per
     observation, lockstep, every frame drawn, 1x, exact marble state. Ends with any observation backlog skipped."""
     from nav.marble_dynamics.record import command
+    from nav.host_power import full_speed_games
+    full_speed_games()                             # 2026-12-29: a game without a visible window is throttled too
     env.python_paced = False
     paced = engine_pacing(env)
     env.speed = 1

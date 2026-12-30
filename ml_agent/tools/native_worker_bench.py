@@ -121,6 +121,8 @@ def main():
     from nav import trip_search
     if own.no_trip_search:os.environ['PQ_TRIP_SEARCH']='0'
     trip_search.attach()      # 2026-12-28: before the planner imports below (it wraps worker_init); None when switched off
+    from nav.host_power import full_speed
+    full_speed()              # 2026-12-29: no Windows power throttling for this process (its workers exempt themselves)
     from nav.marble_dynamics import reliability_eval as re,search as search
     from nav.marble_dynamics.parallel_search import ParallelEvaluator,worker_init,module_globals
     from nav.collision.mesh import atomic_json

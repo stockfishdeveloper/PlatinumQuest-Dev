@@ -16687,6 +16687,232 @@ Operator 18:00: "can you get your changes in the git diff so i can commit them?"
   pq_archive/day_2026-12-27/real/realtime_bench_trip.py; launcher real/rt_pair.sh), started 20:31 with Duplex.
   Ready test hooks on top of the proven one: kmodel/triphook10_g1.py (reserved forecast window), g2 (airborne pickup tail).
 
-State: repo working tree = HEAD 5f15ccd37 + stack v2 + nav/trip_search + wiring (git status: 13 modified files, 2 new
-folders, this log). Verified in the real game from this tree (p1). Real-time play does not use the trip search yet.
-Nothing committed.
+### 20:31 - 22:45 (12-28): REAL-TIME CHECK OF THE TRIP SEARCH; WINDOWS SLOWS THE PLANNER WHEN THE PC IS LEFT ALONE
+
+- 21:23: the operator committed the working tree as c06ee7f56 "Add about +23 points/round" (stack v2 + nav/trip_search +
+  wiring + this log through the block above). Real-time play (nav/marble_dynamics/realtime.py) is not wired in that commit.
+- Real-time check rt1 (tools/realtime_bench.py through the outside wrapper pq_archive/day_2026-12-27/real/realtime_bench_trip.py:
+  --trip-search attaches nav.trip_search and calls start_round(name) before World.__init__ and World.controller; hidden game
+  at 1x, one round an arm, seed 7347019; launcher real/rt_pair.sh; results dynamics_reports/realtime_trip_20261228):
+    map          off -> on     planner waits off / on      map          off -> on     planner waits off / on
+    Duplex       155 -> 182      86 /  79                  Concentric   116 -> 102      45 / 164
+    CubeIsle     131 -> 154     161 /  84                  KOTM         155 -> 148     115 / 118
+    Vortex       111 -> 144     172 / 131                  TreasureBox  207 -> 207     620 / 637   (slowed)
+    Cragmire     122 -> 127     220 / 141                  Sprawl       179 -> 188     969 / 946   (slowed)
+    Fractured    124 -> 144      34 /  72                  Bowl         145 -> 147     916 / 821   (slowed)
+  All ten: +9.8 +- 4.9 (7 better, 2 worse, 1 level). No hook errors; the hook blocked the planner 0-336 ms a round.
+- Second seed (5820413) started 22:10 and looked wrong at once: Duplex 598 / 546 planner waits (25-28 s of a round) against
+  86 / 79 two hours earlier, CubeIsle 515 / 396. Points: Duplex 149 -> 158, CubeIsle 132 -> 133. Chain stopped 22:30.
+- CAUSE FOUND 22:29: Windows runs the planner's processes slowly once the PC has been left alone. Last keyboard or mouse
+  input 21:25; the slow rounds begin between 21:35 and 21:40 (TreasureBox, Sprawl, Bowl of the first seed, then everything).
+  Nothing else was busy (CPU ~20 percent, display timeout off, session not locked, no screen saver, OS build 26300).
+  Timing test (scratchpad cpuchk.py, a plain single-thread Python loop): 0.17-0.18 s, the thread wandering over all cores
+  (16-23 are the small cores); with the per-process power-throttling exemption (SetProcessInformation ProcessPowerThrottling,
+  the call nav/learned_nav/unthrottle.py already makes for the pool games) 0.107 s and the thread stays on two big cores:
+  1.6x. Process priority High alone and a display-required request alone change nothing.
+  No planner entry point applies that exemption today: not realtime.py, not parallel_search's workers, not
+  tools/native_worker_bench.py. So every unattended run (the night campaigns, a real-time round watched hands-off for more
+  than ~10 minutes) plans with about 60 percent of the machine.
+- Check in the same left-alone state (PC untouched for 67-72 min), Duplex seed 5820413, exemption on the planner, its eight
+  search workers and the game (outside wrapper real/realtime_bench_trip2.py --unthrottle, launcher real/rt_pair2.sh, which
+  also prints the seconds since the last input at every round start):
+    trip search off: 149 (598 waits, 28.3 s)  ->  153 ( 45 waits, 4.8 s)
+    trip search on:  158 (546 waits, 24.7 s)  ->  172 ( 86 waits, 6.2 s)
+  The waits return to the level of the attended rounds; the trip search's gain on this seed goes from +9 to +19.
+- Running from 22:41: the second seed's other nine maps with the exemption in both arms (rt2u), then TreasureBox / Sprawl /
+  Bowl of the first seed again with it (rt1u). After that: the exemption in the lockstep bench as its own paired campaign
+  (outside wrapper real/native_worker_bench_u.py --unthrottle), then the reserved forecast window (kmodel/triphook10_g1).
+- Also this evening: test hooks kmodel/triphook10_g1.py (g0 + an 18 ms reserved window so found trip plans get forecast;
+  about 11 percent are dropped for lack of time today) and g2 (g0 + airborne pickup tail; two sim pairs: Vortex 135 -> 134,
+  Cragmire 196 -> 156, parked); accounting tools real/slow_groups.py and real/group_legs.py (a round of the committed tree:
+  120 s of trips, 126 s inside groups; in-group legs 5.2-5.3 u/s under either driver).
+
+### 22:41 (12-28) - 01:05 (12-29): REAL-TIME PLAY, TRIP SEARCH +15.3 +- 2.8 ON 20 PAIRS; WIRED IN THE WORKING TREE
+
+- Real-time rounds with the power-throttling exemption in both arms (planner, search workers, game), PC left alone throughout:
+  second seed 5820413 on all ten maps (rt2u), and TreasureBox / Sprawl / Bowl of the first seed again (rt1u).
+    second seed    off -> on     waits off / on        second seed    off -> on     waits off / on
+    Duplex         153 -> 172      45 /  86            Concentric     108 -> 119      28 /  59
+    CubeIsle       123 -> 153     138 /  79            KOTM           152 -> 154      26 /  71
+    Vortex         132 -> 134     104 / 134            TreasureBox    209 -> 234     113 / 159
+    Cragmire       118 -> 133     206 / 205            Sprawl         188 -> 211     155 / 171
+    Fractured      114 -> 129      34 /  59            Bowl           143 -> 161     385 / 250
+  Second seed: 144.0 -> 160.0, +16.0 +- 2.9 (10 better, 0 worse).
+  First seed again with the exemption: TreasureBox 195 -> 218, Sprawl 179 -> 206, Bowl 149 -> 159.
+  20 clean pairs (first seed: its seven attended maps + these three; second seed: all ten): +15.3 +- 2.8 (18 better,
+  2 worse: Concentric -14 and KOTM -7 on the first seed).
+  The game waits 1-8 s of a round for the planner on eight maps; Cragmire 13-18 s and Bowl about 20 s stay the heavy ones
+  (throttled: TreasureBox 28 s, Sprawl 40 s, Bowl 56 s).
+- WORKING TREE (uncommitted; patch copy pq_archive/day_2026-12-27/prod/realtime_fullspeed_wiring_2026-12-29.patch + host_power.py):
+    nav/host_power.py (new)                full_speed() = the exemption for the calling process, full_speed_games() for the
+                                           running games; baseline switch env PQ_FULL_SPEED=0.
+    nav/marble_dynamics/realtime.py        World.__init__: full_speed(), trip_search.attach() + start_round(name) before the
+                                           pool, warm_up() after it; World.controller: start_round(name, keep_processes=True)
+                                           + warm_up(); setup_round: full_speed_games().
+    nav/marble_dynamics/parallel_search.py _worker_main: full_speed() (every search worker, every bench).
+    nav/trip_search/worker.py              the trip-search process: full_speed().
+    nav/trip_search/__init__.py            pool_token(), warm_up(token), start_round(.., keep_processes).
+    nav/trip_search/hook.py                searchers_ready() hides the parent's __main__ while the four search processes
+                                           start; load_model(name, keep) leaves running search processes of the same map.
+    tools/native_worker_bench.py           full_speed() for the bench process.
+  Baseline switches for paired checks: PQ_TRIP_SEARCH=0, PQ_FULL_SPEED=0 (environment; no flags).
+- A FAILURE ON THE WAY, worth knowing: the first round through the plain bench on the wired tree died at GO ("no reply for
+  decision 3895 after 4 s"). The hook started its four search processes at the first decision of the round, on the planner
+  thread, and a spawned child re-runs the parent's __main__ script before the parent's start() returns: 0.34 s with my small
+  test wrapper as __main__, over 4 s with tools/realtime_bench.py. Fixed two ways: __main__ is hidden during the start (as
+  ParallelEvaluator does), and real-time play starts the processes when the map's planner is built and keeps them across
+  rounds, so they are ready at GO (before: the first ~10 s of every real-time round had no trip search).
+- Verification through the plain tools/realtime_bench.py on the wired tree (no wrapper), Duplex seed 5820413: 177 points
+  (68 waits, 5.2 s); two rounds in one process: 164 and 173, the search processes started once. With PQ_TRIP_SEARCH=0: 152.
+  python -m unittest tools.test_native_worker_bench: 5 tests OK.
+- The lockstep bench changes too (its workers now run at full speed when the PC is left alone, and the trip-search processes
+  start faster). Its own paired campaign fs1 started 01:02: this tree against the same tree with PQ_FULL_SPEED=0 (outside
+  wrapper pq_archive/day_2026-12-27/real/native_worker_bench_fs.py --throttled, launcher real/native_fullspeed1.sh),
+  Duplex smoke + seeds E on ten maps, 22 pairs.
+
+### 01:02 - 03:20 (12-29): LOCKSTEP CAMPAIGN OF THE FULL-SPEED SWITCH (fs1): +2.4 +- 2.8, NOT RESOLVED THERE
+
+- The working tree against the same tree with PQ_FULL_SPEED=0, PC left alone (no input for 3.6-5.9 h), Duplex smoke + seeds E:
+    map          seed 1        seed 2            map          seed 1        seed 2
+    Duplex       182 -> 183    176 -> 187        Concentric   141 -> 107    134 -> 139
+    CubeIsle     150 -> 153    154 -> 167        KOTM         160 -> 158    150 -> 160
+    Vortex       150 -> 134    162 -> 161        TreasureBox  233 -> 252    193 -> 198
+    Cragmire     163 -> 186    167 -> 176        Sprawl       199 -> 207    211 -> 190
+    Fractured    143 -> 149    135 -> 135        Bowl         160 -> 154    166 -> 176
+  Smoke Duplex 169 -> 182, 175 -> 172. All 22 pairs: +2.4 +- 2.8 (14 better, 7 worse, 1 level); seed 1 alone +0.2 +- 5.2,
+  seed 2 alone +4.1 +- 3.2. No hook errors, no dead search process.
+- Reading: in the lockstep bench the game waits for the planner, so a slow machine costs wall time much more than points
+  (the full-speed arm finished its ten maps about 1.5x sooner). The points case for the switch is real-time play: there the
+  left-alone PC made the game wait 25-56 s a round and the trip-search arm scored 158 / 207 / 188 / 147 (Duplex, TreasureBox,
+  Sprawl, Bowl) against 172 / 218 / 206 / 159 with the switch on the same seeds. The wiring stays in the working tree on
+  that evidence; for the lockstep bench it is a speed-up of campaigns, no proven points.
+- NEW REAL BESTS (fs1 candidate arm = the working tree): Cragmire 186 (seed 738291564), TreasureBox 252 (seed 738291564),
+  Bowl 176 (seed 259174836), 0 falls each. CSV docs/BEST_REAL_SCORES_2026-12-29.csv + Sheet updated at once (01:42, 02:02, 03:19).
+- 03:20: TEST EDIT in nav/trip_search/hook.py, OFF by default: setting T_RES_MS (0). With T_RES_MS=18 the planner's own
+  candidates stop 18 ms before the decision's deadline while search jobs for the target gem are out, so the plan they find can
+  still be forecast (about 11 percent of found plans are dropped unforecast today), and the running trip plan's forecast goes
+  out with the first candidates. Applied by pq_archive/day_2026-12-27/prod/port_g1_reserve.py (hook before it:
+  prod/hook_before_g1_2026-12-29.py). Campaign g1r started 03:20: candidate env T_RES_MS=18 against the defaults, both arms
+  the working tree at full speed (outside wrapper real/native_worker_bench_env.py --setenv, launcher real/native_env1.sh),
+  Duplex smoke + seeds F, 22 pairs. If it is not a clear gain the edit is taken out again.
+
+### 03:20 - 03:50 (12-29): RESERVED FORECAST WINDOW (g1r) NEGATIVE, TAKEN OUT
+
+- Campaign g1r, candidate env T_RES_MS=18 against the defaults, both arms the working tree at full speed: Duplex 185 -> 184,
+  185 -> 185, 178 -> 166, CubeIsle 173 -> 155, Vortex 150 -> 141. Five pairs, mean -8; stopped by me at 03:46 (no chance of a
+  clear gain). Counters of the first pair: the window acted in 660 decisions and cut the planner's own evaluation in 23;
+  the default arm at full speed already forecasts nearly every found plan (5 of 555 skipped; the "11 percent dropped" of
+  12-28 was measured on throttled night rounds). The lead is closed: what was missing was machine speed, and the window only
+  takes time from the planner's own candidates.
+- The test setting is out of nav/trip_search/hook.py again (file restored from prod/hook_before_g1_2026-12-29.py; unit tests OK).
+- Where the committed planner still loses time (fs1 full-speed arm, 20 rounds, read-only accounting real/loss_split.py and
+  real/long_loss.py): legs under 20 u are at or under the motion model's time; legs of 40 u and more take 7.25 s against 5.36 s
+  in the model (12.6 legs a round, 23.7 s a round), 20-40 u another 5 s. Worst: Vortex 8.5 s against 5.5 s (55 s a round; the
+  operator's demo did those legs in 6.2 s), Sprawl 7.5 / 5.5, Duplex 7.0 / 5.4.
+- Offline probe (kmodel/topt.py, 24 real Vortex long-leg starts, one idle process): plans of the live search budget 8.54 s
+  (1.56 x model), a long search of the same kind (12000 expansions, weight 1.3) 6.85 s (1.25 x model). About 1.7 s a long
+  Vortex leg is search effort, not physics. Next: how plan time falls with search effort (kmodel/topt2.py, running), then a
+  search that spends several processes on ONE trip search if the numbers carry it.
+
+
+### 03:50 - 04:20 (12-29): PARALLEL TRIP SEARCH CLOSED; REAL-TIME FAULT FOUND (planner without lead starves the trip search)
+
+- Effort curve (kmodel/topt2.py, 16 real Vortex long legs): one search variant at the live budget 1.67 x model time, at 4 x the
+  effort 1.44, at 16 x 1.40, at 48 x 1.35; the live set of four variants 1.55. With the live re-search rule (every 6 decisions)
+  emulated along the trip (kmodel/tahead.py, 24 legs) a 6 x search box changes nothing: 6.65 s at 85 ms against 6.62 s at
+  510 ms (model 5.06 s). The re-search rule already recovers the effort: the parallel single trip search is NOT built
+  (kmodel/tripcore4b.py stays an unused probe).
+- New read-only tools for REAL-TIME journals (real/loss_split_rt.py, leg_trace_rt.py, leg_start_rt.py; lockstep twin
+  leg_start_lock.py). Real-time rounds rt2u (10 maps, trip search on): legs of 40 u and more 7.60 s against 5.23 s in the
+  model = 29 s a round (lockstep 7.25 / 5.36 = 24 s); Vortex 10.4 s against 5.8 s where the emulation says 6.65 s. Against
+  lockstep, real time is slower only on legs of 12 u and more (about 10 s a round).
+- Cause 1, planner starvation. The real-time planner gives a search (lead x 64 - 20) ms. 15 percent of decisions (36 s a
+  round; a third of long-leg time on Vortex, Sprawl, TreasureBox, Bowl, Duplex) are planned with a lead of 0-1 decisions and
+  a 50 ms budget, and 61 percent of those still run a full search: a kept pickup plan is searched again every 2nd decision
+  whatever the lead (reliability_eval.PICKUP_RESEARCH_EVERY is not switched off below realtime.SEARCH_LEAD the way
+  RESEARCH_EVERY is), which keeps the lead at 1. The trip search gets (deadline - now - 40 ms): on Vortex about half its jobs
+  come back 'notime' (lockstep 21 percent) and 3 percent of its improvement tries succeed (lockstep 9.5).
+- Cause 2, a try that never ran counts as a failure. After a decision whose searches had no time, the hook waits 12, then 24
+  decisions (0.8 - 1.5 s) before it asks again (T_GAP x T_GAPF).
+- Cause 3, reaction delay. After the last gem of a group the first move toward the new group comes 5 decisions (0.32 s)
+  late, the planner's lead (median first trip decision 0.32 s after the leg start; lockstep 0.0).
+- Test-only switches, all OUTSIDE the repo (wrapper real/realtime_bench_sched.py around the plain bench, run-time patch
+  real/hook_patch_t1.py, launcher real/rt_sched.sh, summary real/sched_sum.py; results
+  dynamics_reports/realtime_sched_20261229/): pick = no re-search of a kept pickup plan below SEARCH_LEAD; slead = SEARCH_LEAD;
+  t1 = a try with a search window under 60 ms and no result does not count; cut = at a new gem group the replies committed
+  3 or more decisions ahead are dropped and the planner starts again there. Lockstep has no lead, so the proof is paired
+  real-time rounds (same seed).
+
+
+### 03:50 - 04:35 (12-29): WIRED WORKING TREE VERIFIED IN REAL TIME ON ALL TEN MAPS
+
+- Plain tools/realtime_bench.py, defaults, seed 5820413, one hidden game at 1x, the uncommitted working tree (real-time trip
+  search wiring + full machine speed): CubeIsle 143, Vortex 142, Cragmire 133, Fractured 129, Concentric 130, KOTM 149,
+  TreasureBox 224, Sprawl 206, Bowl 157, Duplex 172 = mean 158.5 (the test wrapper at the same seed: 160.0; baseline without
+  trip search 144.0). Every round: exit 0, 0 errors in the log, search processes started once, source unchanged. Waits 1 - 8 s
+  a round, Cragmire 13.8 s, Bowl 18.6 s. Results dynamics_reports/realtime_trip_20261228/wiredall_<Map>. No new map best.
+
+### 04:35 - 06:40 (12-29): REAL-TIME SCHEDULING DIAGNOSTICS CLOSED (level); NEW LEAD = AIR NODES IN THE TRIP SEARCH (real campaign air1 running)
+
+- Real-time diagnostics (test-only wrapper pq_archive/day_2026-12-27/real/realtime_bench_sched.py, results dynamics_reports/realtime_sched_20261229/diag_*, seed 5820413, Vortex / TreasureBox / Sprawl, one round an arm): baseline 142 / 231 / 209; no penalized-plan and no pickup re-search below the search lead + short trip-search windows not counted as failed tries: 134 / 244 / 209; the same with searches only at lead >= 4: 135 / 231 / 209 and paused game time 8.5 / 6.7 / 6.6 -> 4.2 / 3.2 / 1.6 s. Long-leg loss against the model unchanged (42.5 / 42.6 / 43.8 s a round). Reason: a late reply PAUSES the game in this bench (lockstep hold), so a starved search costs pauses, not game time.
+- Measured real-time loss that is game time: after the last gem of a group the marble follows LEAD = 5 committed decisions (0.32 s) planned without the new gems: 20.2 groups a round = 6.1 s a round with zero progress toward the new gems (real/group_react_rt.py). Dropping the committed replies from decision + 3 on when new gems show: tail 2.9 decisions, pauses +0.4..1.0 s a round, points 134 / 234 / 210 (level; expected about +1.4, not provable at a pair spread of ~9). From decision + 2: pauses +1.4..1.9 s a round, fallback first plans, 134 / 244 / 197. PARKED; nothing of it in the repo.
+- Human trip probe: the operator's 15 long legs of the Vortex demo (demo_20261202_125821) as search cases (real/demo_cases.py, kmodel/thuman.py): with 3 s of search and every power the present search core averages 7.15 s against his 6.05 s; he is more than 0.5 s faster on 6 of 10 legs. Cause in the core: an action runs "until the marble is back on the ground", so a flight has one heading from take-off to landing: no steering and no braking in the air.
+- AIR NODES (pq_archive/day_2026-12-27/kmodel/mk_tripcore8a.py -> tripcore8a.py): a segment also ends after 8 replies in the air and becomes a search node there (actions = the headings; time-to-go = ballistic flight to the first model cell + its table time). Offline, the operator's Vortex legs at a 2 s search: plain 7.61 -> 7.23 s, with Blast + Super Speed 7.33 -> 6.32 s, best configuration a leg 6.04 s = the human (6.11 s). Real planner long legs, seven maps, 210 legs, live 0.15 s search (kmodel/tair2.py, tair2_sum.py): air nodes on every variant -0.24 s a leg but 8 fewer legs planned; two plain + two air variants: the same legs planned, -0.18 s; that set with the Blast open to the search -0.50 s (combined figure -0.59 s); eight searchers with Blast -0.70 s.
+- Real game, lockstep bench, test-only override (real/air_patch/air_override.py + tripcore8a_repo.py through the parallel_search overrides list, wrapper real/native_worker_bench_air.py, launcher real/native_air1.sh; the repo tree is NOT edited): candidate = search variants 2:3, 3:6 plain + 3:8, 2:10 with air nodes, Blast and a held Super Speed / Super Jump open to every variant (T_POW). Smoke Duplex: 161 -> 185 and 185 -> 185. Campaign air1_E / air1_F (ten maps, 40 pairs) started 06:38.
+
+### 06:40 - 08:30 (12-29): AIR NODES IN THE REAL GAME: air + powers +4.2 +- 2.8 (13 pairs), air only +1.3 +- 2.4 (10 pairs); NOT PROVEN; sim episode bench built
+
+- Campaign air1 (lockstep, test-only override, candidate = air nodes on the 3:8 and 2:10 variants + Blast / held powerup open to every variant), stopped by me after 13 pairs: +4.2 +- 2.8. Seed 738291564: Duplex -1, CubeIsle +5, Vortex +8, Cragmire +11, Fractured +23, Concentric +7, KOTM 0, TreasureBox -4, Sprawl -6, Bowl -6; smoke Duplex +24 / 0; second seed Duplex -8. Trips -0.48 +- 0.21 s a gem group, loss a long leg 1.86 -> 1.57 s.
+- Campaign air2 (air nodes only, no powers), one pass of ten maps, same seed: +1.3 +- 2.4 (Duplex +5, CubeIsle -3, Vortex -6, Cragmire +11, Fractured -6, Concentric -2, KOTM -3, TreasureBox +17, Sprawl 0, Bowl 0). Trips not faster. Stopped after the pass.
+- My mistake, recorded: I stopped air1 on a counter reading ("the powers add only 9.6 s in ten rounds, so the gain is the air nodes"). The counter only compares a power plan with a plain plan of the same search batch and undercounts; air only then came out level. A campaign arm is not changed on counters or on fewer than 10 pairs again.
+- Lockstep rounds are not repeatable: the same baseline tree at the same seed scored 163.5 and 169.6 on average in the two campaigns (Fractured 134 / 155, Vortex 135 / 156). Pair spread about 9 - 10 points, so 20 pairs resolve +- 2.2 and a +4 effect needs about 40 pairs (4 hours).
+- New real planner bests (test-only override arms): Fractured 157, Cragmire 189, TreasureBox 254 (docs/BEST_REAL_SCORES_2026-12-29.csv + the Google Sheet).
+- Closed leads: "late trip plan" (22 s a round pass before the first trip plan of a leg, but a probe search at the leg start is rarely faster than what the planner did: 0.8 - 5.2 s a round, optimistic; searches started in the air found a plan 3 of 68 times); Blast price (0.4 keeps 0.47 of 0.49 s a leg); longer use window T_UWIN (Vortex only, parked).
+- SIM EPISODE BENCH (pq_archive/day_2026-12-27/kmodel/epi.py, epi_sum.py, epi_batch.sh): every arm plays the SAME recorded moment of a real round (a new gem group just shown: marble state, clock, Blast meter, held powerup, gems) for two gem groups in the exact sim; measure = seconds to finish the groups, paired by episode. Arms base / air / pow / airpow. Batch e1 (128 episodes, ten maps) started 08:28. It picks the arm for the next real campaign; the real game still has to prove it.
+- Port script ready, NOT applied: pq_archive/day_2026-12-27/prod/air/port_air.py (tripcore8.py airn kwarg + hook.py 'weight:segment[:air]' variants; --powers sets the powers defaults). Exactness: ported core with airn=0 == repo core on 48 of 48 searches; airn=8 == the campaign override on 48 of 48.
+
+### 08:30 - 11:25 (12-29): REAL-GAME EPISODE BENCH; run r1: reflex start -0.27 +- 0.23 s a gem group (169 tries), air + powers -0.11 +- 0.20 s; NOT PROVEN
+
+- New test tool, outside the repo (pq_archive/day_2026-12-27/real/realtime_bench_epi.py + rt_epi.sh, summary epi_rt_sum.py): real-time play in the real game through tools/realtime_bench.py and the server's situation test; recorded "a new gem group just showed" moments of earlier real-time rounds (43 - 86 a map, out/epis/<Map>_all.json) are set up again and again, every arm plays the same moments, pairs by moment; measure = seconds until the set group is collected. About 15 - 20 tries a 5-minute round. Per-try spread of a paired difference is about 3 s, so one pass of ten maps (about 165 tries an arm, 50 minutes an arm) resolves +- 0.23 s = +- 1.8 percent of group time: about twice as efficient as whole real-time rounds, still not enough for a 2 percent effect in one pass.
+- Finding behind the test: in real-time play the planner is 5 decisions ahead; after every new group the 5 replies already queued were made without the new gems (label plan_past_group): 0.32 s x about 20 groups a round. Real time is 0.57 s a group slower than lockstep on the trip to the first gem, the rest of the group is equal (real/group_split.py).
+- Run r1 (seed 5820413, ten maps, 30 rounds, 0 errors), arms: blind = today's behaviour; reflex = test patch real/reflex_patch.py (at a new group the queued replies are replaced by the motion model's table move toward the nearest new gem); airpow = air nodes + powers in the trip search (test override real/air_patch).
+  - reflex vs blind: group done -0.27 +- 0.23 s (-2.3 percent), 169 paired tries; by map: Concentric -1.68, CubeIsle -0.46, Cragmire -0.42, Duplex -0.42, Fractured -0.42, Vortex -0.36, TreasureBox -0.03, Bowl +0.01, KOTM +0.07, Sprawl +0.63.
+  - airpow vs blind: -0.11 +- 0.20 s (-1.1 percent), 166 tries (Concentric -2.29, Fractured +0.60, Vortex +0.71). In lockstep the same arm stood at +4.2 +- 2.8 points on 13 pairs, in the sim episode bench at -3.8 +- 1.8 percent group time.
+  - Neither is proven. Nothing of either is in the repo tree.
+- My measuring error, found and fixed 11:10: the summary ended a try only when no gem of the set group was visible; when the next group spawned on the same places (KOTM often) the try ran on through the next groups. It showed as "reflex +1.8 s on KOTM" (false; corrected value +0.07 +- 0.19). The summary now ends a try when each gem of the group has disappeared once or gems come back.
+- Closed read-only checks of real-time journals (tools in real/): slow stretches far from every gem (crawl_rt.py: 17 s a round, human demos 1 - 6 s, spread over many causes); trip plans left before their gem (trip_runs2.py, trip_switch.py: no cost in lockstep, no more frequent in real time); table-driven openings (4 s a round in total).
+- Search ahead (test hook kmodel/hooks/hook_c7r.py from mk_hook_c7r.py = repo hook + searches from the plan's state some replies ahead, spliced in when faster): identical to the repo hook when off; sim episodes 25 in total, no signal. Real-game arm started 11:25.
+- Table tour order (test hook kmodel/hooks/hook_ord3.py from mk_hook_ord3.py): the planner's own gem list holds the 5 nearest gems while seven maps spawn 6 - 9 gems a group; the test sets the fastest order of the WHOLE group by the motion model's table times as the controller's chain order. Versions 1 - 2 ordered only the 5 nearest and were flat in the sim. Version 3 sim chain and real-game arm started 11:22 / 11:25.
+
+### 11:25 - 15:20 (12-29): FIRST-GEM SCREENS IN THE REAL GAME (search priority, double search, plan library, plan guard): NOTHING PROVEN, NOTHING ADDED TO THE TREE
+
+- Operator 13:50: wrap up around 21:00 tonight; the working tree must hold what is tested and shown as a gain, and only that; review together afterwards.
+- Where real time loses to the lockstep bench (real/group_split.py, rt_trips.py): the trip to the first gem of a new group runs at 1.46 x the motion model's table time (1.75 s a group over it); collecting the rest of the group is at the table. Trips are 41 - 58 percent of the planner's round time. Operator demos against planner rounds (real/demo_vs_rt2.py): trips of 40 u or more take the operator 6.74 s on Vortex (planner 9.35 s) and 5.95 s on Duplex (planner 6.83 s); in-group time is equal. On Vortex the operator fires the Blast on 71 percent of long trips, the planner on 28 percent.
+- Second half of run r1 (whole-group table order, search ahead), stopped after 3 maps: table order +1.64 +- 0.61 s a group (worse), search ahead flat. Both dropped.
+- Two real-time streams at once starve the planner in first-gem mode (median decision 60 ms against 10 ms; about 10 percent of first-gem time on Vortex). All screens below ran on ONE stream. Launchers real/rt_g2.sh .. rt_g5.sh, measure = seconds from "new group shown" to the first gem, paired by recorded moment, summary real/epi_rt_sum1.py.
+- Screen g1 (Vortex + Concentric, 77 paired tries; minus = faster): a waiting trip search gets the planner's lead (test hook hook_p.py) +0.16 +- 0.24 s, flat; eight search processes instead of four +0.68 +- 0.27 s, worse (double the jobs, most get no time window); air nodes + powers in the trip search +0.17 +- 0.31 s, flat; table move in place of the blind replies ("reflex") flat. All closed.
+- Blast in the motion model's table (probe kmodel/bprobe_edges.py / bprobe_eval.py, Vortex): one Blast flight lowers the table time at real trip starts by 0.2 - 0.4 s a trip. Small; parked.
+- PLAN LIBRARY (test only, outside the repo: kmodel/mk_lib.py, lib_merge.py, libcore.py, hooks/hook_lib.py, hooks/hook_libt.py, libtrack.py). Idea: trip plans computed offline with a long search (six variants x 3000 expansions and refinements, 16 - 20 s a plan) from rest at every gem spot, used live as a guide or seed. Lobby-valid: built from map geometry and the fixed gem spots, no spawn prediction.
+  - Offline, 24 real Vortex trips: live search 8.75 s, library plans 6.20 s (1.23 x table), real game 9.45 s. Guiding the live search with the library plan: 7.82 s in one shot, but with the hook's own re-search rule the plain search already reaches 7.43 s and the guided one 7.35 s. Following the library plan with a tracking controller reaches the gem on 18 of 20 trips from the plan's own start and on 9 of 20 from the real moving start; a short connecting search plus tracking 11 of 20 at 180 - 300 ms a join.
+  - Real game, Sprawl, 38 paired tries: library guide +0.03 +- 0.31 s, library guide + tracker seed +0.09 +- 0.28 s. Flat.
+  - Real first-gem times against the library plan to the gem that was collected (real/rt_vs_lib.py): Vortex 8.90 s real, 6.74 s plan; Fractured 6.65 / 5.07; Sprawl 6.81 / 5.92. Plans 1 - 2 s faster than what is driven exist; the live loop does not get onto them from a moving start.
+- PLAN GUARD (the trip search rejects a new plan slower than 1.5 x table time; env T_RATIO / T_CRATIO, no code change). Journals: on Vortex only 35 percent of decisions follow a full trip plan and the first full plan is followed 2.8 s into an 8.4 s trip; 54 - 65 found plans a round are rejected by the guard against 29 - 31 accepted. Loosened to 2.2 (arm ratio2), four maps, 127 paired tries: Vortex -0.10 +- 0.42 s, Sprawl -0.12 +- 0.29, Fractured -0.31 +- 0.30, Cragmire +0.92 +- 0.53; all maps +0.08 +- 0.20 s. Flat, one map clearly worse: the guard keeps its defaults. With the loosened guard a full plan is followed within 0.8 s on 15 of 24 Vortex tries (4 of 24 before), but those plans run at 1.4 - 1.6 x table: an early plan alone does not make the trip fast. Library tracker seed + loosened guard: +0.17 +- 0.22 s on 125 tries, flat.
+- My wrong inference, corrected the same hour: "tries with an early full plan are fast" (x1.25 - 1.37 of table against x1.6 - 2.0 for late plans) was selection (easy trips get early plans), shown by forcing early plans.
+- No error in any round. Nothing of this is in the repo tree; hooks, libraries and tools are in pq_archive/day_2026-12-27 (kmodel/, kmodel/hooks/, lib/, real/).
+
+### 15:20 - 20:35 (12-29): LIBRARY CEILING TEST (no clear gain), FULL SPEED IN REAL-TIME PLAY (+5.4 +- 1.4 on 30 pairs, waits 28.7 -> 7.2 s a round), WRAP-UP
+
+- Library ceiling test (test only): library plans computed from the EXACT recorded start state (position and velocity) of each bench moment (kmodel/mk_libx.py, lib/benchx; Vortex 127 plans at 1.35 x table, Fractured 108 at 1.21 x), tracker seed allowed 80 percent of its job's window. First gem against today's behaviour: Vortex +0.41 +- 0.65 s (32 tries), Fractured -0.26 +- 0.43 (26); with the loosened guard on top Vortex -0.09 +- 0.47, Fractured -0.61 +- 0.35, both maps -0.32 +- 0.30 s (60 tries). No clear gain even in the best case for the library, so the lead is closed in this form. The real trip stays 0.4 - 1.2 s over the library plan that existed for it: the search starts from a state 0.3 s after the recorded one (the planner is 5 decisions ahead), plans are left and re-searched, and most search jobs get no time window.
+- Where first-gem time goes (new read-only tool real/rt_loss.py: per decision, seconds passed minus the drop of the table time to the gem collected, summed by the label of the decision in effect; today's behaviour, seconds over the table a try): Vortex +3.29 (older controller +1.51, trip plans +1.20, the 5 replies made before the new gems were known +0.63, openings +0.50), Fractured +2.19 (trip plans +1.03, pre-gem replies +0.75), Sprawl +2.11 (trip plans +1.12, pre-gem replies +0.56), Cragmire +1.49 (pre-gem replies +0.81, trip plans +0.74), Concentric +1.67 (pre-gem replies +0.57, older controller +0.55). The 0.32 s of pre-gem replies cost 0.45 - 0.8 s a group on every map: the marble moves away from the new gem. The "reflex" test of the morning (table move in their place) recovered -0.27 +- 0.23 s a group, not proven.
+- FULL SPEED in real-time play, whole rounds through the plain tools/realtime_bench.py (hidden game at 1x, PC left alone the whole time, launcher real/rt_wr2.sh, results dynamics_reports/realtime_wr_20261229/, summary real/wr_sum.py), working tree against the same tree with PQ_FULL_SPEED=0, ten maps x seeds 3916482, 6402957 and 8157203, arm order alternating by map, 60 rounds, 0 errors:
+  - Points: 155.9 -> 161.3, **+5.4 +- 1.4 on 30 pairs** (22 better, 8 worse); seed 1 +3.2 +- 2.1, seed 2 +4.0 +- 3.3, seed 3 +9.0 +- 1.5 (10 of 10 better). After two seeds it stood at +3.6 +- 1.9, so the third seed (same comparison, run 18:56 - 20:34) carries the result past three standard errors; the seeds differ more than I would like, the sign does not.
+  - Game waits for the planner (the real-time bench stops the game clock when the planner is late, which hides most of the cost in points): **28.7 s a round -> 7.2 s** (throttled 4 - 62 s, full speed 2 - 17 s). Largest (three seeds): Bowl 59 / 62 / 59 s -> 16 / 17 / 14 s, TreasureBox 25 / 61 / 33 -> 7 / 9 / 8, Cragmire 45 / 50 / 50 -> 11 / 10 / 7, Vortex 38 / 29 / 35 -> 7 / 8 / 8, Sprawl 27 / 35 / 51 -> 6 / 7 / 7.
+  - By map, points full minus throttled (seeds 1, 2, 3): Cragmire +8 +17 +10, TreasureBox +7 +12 +13, Concentric +7 +10 +12, Sprawl -5 +15 +15, Bowl +2 +10 +10, Duplex +9 +1 +2, Fractured +14 -16 +11, CubeIsle -1 -1 +6, Vortex -6 -2 +10, KOTM -3 -6 +1.
+  - Reading: with the PC left alone, full speed cuts the game's waits for the planner to a quarter and is worth +5.4 +- 1.4 points a real-time round. With the operator at the keyboard Windows does not throttle and the two arms are the same. It stays in the working tree; `python pq_archive/day_2026-12-27/prod/unwire_full_speed.py ml_agent` removes exactly that part (tested on copies) and leaves the trip-search wiring.
+- New real best: Fractured 162 in real time (fs1 full-speed arm, seed 3916482, 1 fall; was 157). CSV docs/BEST_REAL_SCORES_2026-12-29.csv and the Sheet updated 16:40.
+- Housekeeping: 87 marker files of my test runs (*.air.<pid>, *.dbg.<pid>) moved from dynamics_reports/realtime_epi_20261229 and realtime_sched_20261229 to pq_archive/day_2026-12-27/out/stray_markers; git status shows only the seven edited files and nav/host_power.py. Nothing of mine is running.
+- Open leads for the next step, none proven: (1) the pre-gem replies after every new group, 0.45 - 0.8 s a group on every map; (2) trip plans the live search finds run at 1.4 - 1.6 x table while 1.2 x plans exist offline: a faster search core or plans conditioned on the marble's velocity; (3) the plan guard per situation (loosening helps Fractured by 0.3 - 0.6 s a group and costs Cragmire 0.9 s); (4) powers on long trips (the operator fires the Blast on 71 percent of long Vortex trips, the planner on 28 percent).
+
+State (12-29 20:40, wrap-up for the operator's review): repo = HEAD c06ee7f56; working tree = real-time wiring of the trip search (+15.3 +- 2.8 on 20 real-time pairs) and full machine speed
+(PC left alone: waits 28.7 -> 7.2 s a round, +5.4 +- 1.4 points on 30 real-time pairs; 6 files edited, nav/host_power.py new), docs/BEST_REAL_SCORES_2026-12-29.csv (ignored by git) and this log.
+No test edit is left in the tree. Plan library, loosened plan guard, air nodes, reflex and the other test code are outside the repo (pq_archive/day_2026-12-27). Nothing of mine is committed.

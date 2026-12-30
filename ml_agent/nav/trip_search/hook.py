@@ -82,7 +82,7 @@ def stop_searchers():
     for c in POOL['conns']:
         try: c.close()
         except Exception: pass
-    POOL.update(procs=[], conns=[], ready=[], init=None)
+    POOL.update(procs=[], conns=[], ready=[], init=None, map=None)
 
 
 def searchers_ready():
@@ -91,10 +91,22 @@ def searchers_ready():
     if POOL['init'] is not INIT[0]:
         stop_searchers(); from nav.trip_search import worker as tripworker
         ctx = mp.get_context('spawn')
-        for i in range(NSEARCH):
-            a, b = ctx.Pipe(); p = ctx.Process(target=tripworker.main, args=(b, INIT[0]), daemon=True); p.start(); b.close()
-            POOL['procs'].append(p); POOL['conns'].append(a); POOL['ready'].append(False)
-        POOL['init'] = INIT[0]
+        # 2026-12-29: the parent's __main__ script is hidden while the processes start, as parallel_search.ParallelEvaluator does. A
+        # spawned child otherwise re-runs it, and p.start() waits for that: with tools/realtime_bench.py as __main__ the four starts
+        # took over 4 s on the planner thread at the first decision of a real-time round (the round failed: no reply after 4 s).
+        main = sys.modules.get('__main__'); saved = (getattr(main, '__spec__', None), getattr(main, '__file__', None))
+        try:
+            if main is not None:
+                main.__spec__ = None
+                if hasattr(main, '__file__'): del main.__file__
+            for i in range(NSEARCH):
+                a, b = ctx.Pipe(); p = ctx.Process(target=tripworker.main, args=(b, INIT[0]), daemon=True); p.start(); b.close()
+                POOL['procs'].append(p); POOL['conns'].append(a); POOL['ready'].append(False)
+        finally:
+            if main is not None:
+                main.__spec__ = saved[0]
+                if saved[1] is not None: main.__file__ = saved[1]
+        POOL['init'] = INIT[0]; POOL['map'] = E('K_MAP')
         print('TRIPHOOK10 %d search processes started' % NSEARCH, flush=True)
     for i, c in enumerate(POOL['conns']):
         if POOL['ready'][i] is False:
@@ -152,10 +164,13 @@ class NoModel:
     def time(self, p, v, g): return None
 
 
-def load_model(name):
+def load_model(name, keep=False):
+    """keep (2026-12-29, real-time play): search processes already running for this map stay (a search process keeps nothing between
+    jobs; restarting them costs ~10 s, the first seconds of the round). A new worker pool still restarts them (searchers_ready)."""
     MODEL[0] = KM.load(os.path.join(KDIR, name))
     if MODEL[0] is None and E('T_NOMODEL', '1') == '1': MODEL[0] = NoModel()
-    CTX.clear(); CTX.clear(); PLAN.clear(); CACHE.clear(); PENDING.clear(); BUSY.clear(); stop_searchers()
+    CTX.clear(); CTX.clear(); PLAN.clear(); CACHE.clear(); PENDING.clear(); BUSY.clear()
+    if not (keep and POOL.get('map') == name): stop_searchers()
     if DBG:
         try: open(DBG, 'a').write('0.00 MAP %s hook %s pid %d role %s\n' % (name, os.path.basename(__file__), os.getpid(), E('T_ROLE', '') or mp.current_process().name))
         except Exception: pass

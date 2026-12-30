@@ -7,6 +7,7 @@ def main(conn, init):
     import sys, os, traceback
     try:
         sys.path[:0] = [p for p in init['sys_path'] if p not in sys.path]
+        from nav.host_power import full_speed; full_speed()           # 2026-12-29: no Windows power throttling for a search process
         os.environ['T_ROLE'] = 'searcher'
         import argparse
         import nav.marble_dynamics.parallel_search as PS
