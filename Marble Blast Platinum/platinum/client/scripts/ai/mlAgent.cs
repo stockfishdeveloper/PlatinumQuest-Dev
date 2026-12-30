@@ -1386,6 +1386,16 @@ function MLAgent::enableRecording() {
     $MLRecordCam::Marble = "";
     $MLRecordCam::Restored = 0;
     if (!$MLRecordCam::Running) { $MLRecordCam::Running = true; schedule(16, 0, "MLRecordCam::watch"); }
+    // 2026-12-30 (operator: the camera angle changes every ~30 s while recording; keys drop at the same moment): the
+    // cause of those snaps. The recorder's "RECORD" replies are control words, one consumed per tick. On a tick with
+    // none queued (the recorder is busy with its 30 s save, or two ticks ran before a reply came in) MLAgent::update
+    // fell back to $AIBridge::LastAction, still its start value "0,0,0,0,0,0". The handshake read that as a trainer's
+    // action: recording mode off, the zero action executed (all keys cleared, camera set to yaw 0 through
+    // setMarbleCamYaw, which also moves $cameraYaw, so the watchdog above saw nothing), and the next "RECORD" switched
+    // recording back on. Measured with a recorder that stalls 0.6 s every 5 s: 107 ticks out of recording mode in 22 s
+    // before, 0 after. With no held action a tick without a reply does nothing; a real trainer's numeric reply still
+    // sets LastAction and ends recording as before.
+    $AIBridge::LastAction = "";
     echo("=== RECORDING MODE ENABLED ===");
     echo("You control the marble at normal speed. Every tick is streamed to record_demos.py.");
     echo("Start: python record_demos.py   then host the map and play.");
