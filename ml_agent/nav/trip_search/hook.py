@@ -661,6 +661,26 @@ def _pk(info):
     return None if pk is None else int(pk)
 
 
+FIRST = E('T_FIRST', '1') == '1'; N.update(first_due=0, first_stage_off=0)
+
+
+def direct_first(self, snapshot, M, t3, undo):
+    """2026-12-30: the target gem is due a trip search: crossing staging is off for this call, so the search plans to the gem itself and the
+    planner stages for a crossing only when no plan is found (while it aims at a staging point no trip search runs)."""
+    eng = self.engine
+    if NSEARCH and not searchers_ready(): return
+    di = int(getattr(eng, 'decision_index', 0)); g = M.gem_index(t3)
+    if g is None: return
+    pl = PLAN.get(g); st = snapshot['native']['state']
+    if not (pl is None or (not pl.get('acts') and di - pl['tick'] >= GAP * GAPF ** min(pl.get('fails', 1), 2) and getattr(eng, 'last_crossing_phase', None) != 'cross')): return
+    N['first_due'] += 1
+    if math.dist(st['position'][:2], t3[:2]) < MIN_U: return
+    T = M.time(st['position'], st['velocity'], g)
+    if T is None or not math.isfinite(T) or T < MIN_T: return
+    cr = getattr(eng, 'crossings', None)
+    if cr is not None and getattr(cr, 'available', False): cr.available = False; undo.append((cr, 'available', True)); N['first_stage_off'] += 1
+
+
 def cc_search(self, snapshot, raw, target, gems, *a, **kw):
     """The controller's choice of the decision.
     Before it: a running trip plan keeps its gem as the target; crossing staging and opportunistic powerup detours are off for the call.
@@ -688,6 +708,7 @@ def cc_search(self, snapshot, raw, target, gems, *a, **kw):
                     if cr is not None and getattr(cr, 'available', False): cr.available = False; undo.append((cr, 'available', True))
                     op = getattr(eng, 'opportunistic_powerups', 0.)
                     if op: eng.opportunistic_powerups = 0.; undo.append((eng, 'opportunistic_powerups', op))
+            if rt is None and FIRST and TASK[0] is not None: direct_first(self, snapshot, M, t3, undo)
     except Exception:
         N['err'] += 1
         if N['err'] < 4: print('TRIPHOOK10 error', traceback.format_exc()[-700:], flush=True)
