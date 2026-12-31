@@ -186,3 +186,5 @@ DLL int ts_search(void* mh, void* th, const uint16_t* T, const double* row0, con
     if (sq >= 0) { O->found = 1; O->approach = sapp; O->t = st_; O->speed = sspeed; chain(sq, segs_out, pos_out, O->nseg, O->npos); }
     return O->found;
 }
+
+#include "respawn.inc"

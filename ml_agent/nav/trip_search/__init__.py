@@ -16,6 +16,9 @@ Models. One folder per map, <Map>.kpack (memory-mapped tables, 8 MB - 1.6 GB a m
 repo, so they live in MODEL_DIR (env PQ_TRIP_MODELS, default <home>/pq_trip_models). Build: tools/trip_models/build_all.sh.
 A map without a model plays with the planner alone.
 
+Respawn travel (respawn.py, 2026-12-31). Falling off the map on purpose when coming back at another spawn point is clearly faster; needs
+<Map>.kpack/respawn.npz (tools/trip_models/build_respawn_table.py). Off: env PQ_RESPAWN=0.
+
 Use. An entry point calls attach() once before it builds worker pools and start_round(map) before each round (tools/native_worker_bench.py,
 tools/sim_bench/full_round.py, nav/marble_dynamics/realtime.py World). Candidate workers follow their parent
 (parallel_search._worker_main -> attach_worker()). Real-time play also calls warm_up() so the search processes are ready at GO.
@@ -25,7 +28,8 @@ import os
 MODEL_DIR = os.environ.get('PQ_TRIP_MODELS') or os.path.join(os.path.expanduser('~'), 'pq_trip_models')
 # The sim has no worker processes and no real clock: searches run inline with expansion budgets that stand for the time, and 'on the plan'
 # is exact. These are the settings the sim screens of 2026-12-28 ran with (full_round.py passes sim=True).
-SIM_SETTINGS = dict(T_SEARCHERS='0', T_BUDGET='600', T_BOX_MS='0', T_ON_U='.02', T_GAPF='4', T_GRATE='10000')
+SIM_SETTINGS = dict(T_SEARCHERS='0', T_BUDGET='600', T_BOX_MS='0', T_ON_U='.02', T_GAPF='4', T_GRATE='10000',
+                    PQ_RESPAWN='0')      # tools/sim_bench/hunt_world.py puts a fallen marble at the far spawn point, the game at the near one: no respawn travel in the sim until that is fixed
 _HOOK = [None]
 
 

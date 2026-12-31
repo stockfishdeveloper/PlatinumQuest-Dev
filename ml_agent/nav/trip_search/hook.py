@@ -1236,3 +1236,6 @@ S.apply_two_level = apply_two_level
 
 if E('T_ROLE', '') != 'searcher' and mp.current_process().name == 'MainProcess': print('TRIPHOOK10 settings: powers %s variants %s | ranking fix %s tie %s | stale charges %s | group plan credit %s | group plan %s' % (POW, POWQ, TLFIX, TLTIE, GUNSTALE, GBONUS, MPC), flush=True)
 atexit.register(lambda: print('TRIPHOOK10 counts', {k: (round(v, 2) if isinstance(v, float) else v) for k, v in N.items()}, 'gates', dict(GATES), flush=True))
+
+import nav.trip_search.respawn as RESPAWN      # falling off the map as a way to travel, after everything above is in place
+RESPAWN.attach(sys.modules[__name__])
