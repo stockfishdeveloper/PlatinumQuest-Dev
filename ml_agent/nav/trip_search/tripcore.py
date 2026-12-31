@@ -35,6 +35,7 @@ def move_row(rp, out):
 class Ctx:
     """Per map: compiled sim handles, bounds, scratch arrays with their addresses taken once."""
     def __init__(self, engine):
+        self.engine = engine
         sim = engine.native_sim; self.sim = sim; self.lib = sim.lib; self.handle = sim.handle
         lo, hi = engine.mission_bounds if engine.mission_bounds is not None else (np.array([-1e9] * 3), np.array([1e9] * 3))
         self.lx, self.ly, self.hx, self.hy = float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])

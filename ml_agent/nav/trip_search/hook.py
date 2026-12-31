@@ -64,7 +64,7 @@ PRE_RATIO = float(E('T_PRE_RATIO', 1.5)); CRATIO = float(E('T_CRATIO', 1.8)); EX
 SIMW = _wl(E('T_SIMW', VARIANTS))[:int(E('T_SIMN', 4))]; CWGT = _wl(E('T_CWGT', VARIANTS))
 MPC = E('T_MPC', '1') == '1'; GBOX = float(E('T_GBOX_MS', 60)) / 1000.; GCUT = E('T_GCUT', '0') == '1'; GWARM = int(E('T_GWARM', 6)); MPCW = {}
 GRP = E('T_GRP', '0') == '1'; GLEAD = int(E('T_GLEAD', 24)); GLMIN = int(E('T_GLMIN', 2)); GRATE = float(E('T_GRATE', 1200.)); GPROC = int(E('T_GPROC', 4)); GEMS = [None]; NEXTG = [None]
-POW = E('T_POW', '0') == '1'; POWQ = [int(v) for v in E('T_POWQ', '0,2').replace(':', ',').split(',') if v.strip()]      # the search variants (by index) that may use a held Super Speed and the Blast
+POW = E('T_POW', '1') == '1'; POWQ = [int(v) for v in E('T_POWQ', '0,1,2,3').replace(':', ',').split(',') if v.strip()]      # the search variants (by index) that may use a held Super Speed and the Blast
 WPE = {}      # the sim: replies stepped and expansions of the plain searches, by segment length
 MODEL = [None]; CTX = {}; PLAN = {}; CACHE = {}; PENDING = {}; BUSY = {}; ENG = [None]; BLOCKED = [0.]; PRE_DI = [-1]
 POOL = dict(procs=[], conns=[], ready=[], init=None); INIT = [None]; JOB = [0]
