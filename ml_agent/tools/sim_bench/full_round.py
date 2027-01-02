@@ -3,7 +3,7 @@
 The real ContinuousController plays a complete round against the engine port: the opening is the recorded round's GO
 state (same first group, so a sim round pairs with its native round), every later group is drawn by the ported hunt spawn
 rules (tools/sim_bench/hunt_world.py) from a spawn seed, powerups respawn 7 s after a pickup, a fall respawns the marble at
-the spawn trigger the game would pick (then the planner is restarted as after the pools' legal OOB click), the pools' 8 s
+the spawn trigger the game would pick, nearest to its last touch (then the planner is restarted as after the pools' legal OOB click), the pools' 8 s
 no-progress rescue applies, and the round ends when the clock reaches zero. Deterministic: virtual search clock
 (sim_world), fixed spawn seed.
 
@@ -74,7 +74,10 @@ class HuntWorld:
         self.spawner.last_center = self.gems[int(np.argmin(np.max(np.linalg.norm(P[:, None] - P[None], axis=2), axis=1)))]['index']
         self.last_pick_index = None
         self.points = 0.; self.picks = []; self.spawns = 0; self.falls = 0; self.rescues = 0
-        self.last_trigger = None; self.last_trigger_ms = -10 ** 9
+        # the start spawn counts as the previous spawn for the first fall
+        start = d0['native']['state']['position']
+        self.last_trigger = H.nearest_trigger(mission, start); self.last_trigger_ms = -10 ** 9
+        self.path = [list(start)]   # the marble's 16 ms positions since its last spawn: where it last touched the map
         self.gems_remaining0 = float(start_row['raw_observation'][RAW_GEMS_REMAINING]); self.collected = 0
 
     def items(self):
@@ -83,8 +86,10 @@ class HuntWorld:
     def advance_items(self, roll, reply_clock_ms):
         """Apply one reply's pickups: points, gems removed, powerups scheduled to respawn, respawned powerups restored."""
         import nav.marble_dynamics.gem_demo as GD
+        from nav.marble_dynamics.search import _tick_arrays
         from tools.sim_bench.world_events import consumed_powerups
         gained = 0.; keep = []; hits = []
+        self.path.extend(_tick_arrays(roll['native_states'])[0].tolist())
         for g in self.gems:
             k = GD.tick_pickup(roll['native_states'], g)
             if k is not None:
@@ -111,11 +116,19 @@ class HuntWorld:
         self.spawns += 1
         return True
 
-    def respawn(self, dynamics, fall_position, last_touch, clock_ms):
+    def respawn_after_fall(self, dynamics, clock_ms):
+        touch = H.last_touch_on_path(self.m, self.path, float(dynamics['native']['state']['radius']))
+        k, pos = H.fall_respawn_point(self.m, self.path[-1] if touch is None else touch, self.last_trigger)
+        return self.reappear(dynamics, k, pos, clock_ms)
+
+    def quick_respawn(self, dynamics, fall_position, last_touch, clock_ms):
         since = (clock_ms - self.last_trigger_ms) / 1000.
         vis = [(g['position'][0], g['position'][1], g['position'][2], g.get('value') or 1.) for g in self.gems]
         k, pos = H.respawn_point(self.m, self.rng, fall_position, vis, last_touch, self.last_trigger, since)
-        self.last_trigger = k; self.last_trigger_ms = clock_ms
+        return self.reappear(dynamics, k, pos, clock_ms)
+
+    def reappear(self, dynamics, k, pos, clock_ms):
+        self.last_trigger = k; self.last_trigger_ms = clock_ms; self.path = [pos.tolist()]
         return H.respawned_dynamics(dynamics, pos, clock_ms)
 
     def raw(self, template, dynamics):
@@ -276,7 +289,7 @@ def play_round(a, terrain, engine, mission, rows, spawn_seed, o, label='', start
             except Exception:
                 pass
             world.clock_ms += DECISION_MS; world.time_left_ms -= DECISION_MS; t += 1
-            d = world.respawn(nd, st['position'], last_touch, world.clock_ms); exited_before = False
+            d = world.respawn_after_fall(nd, world.clock_ms); exited_before = False
             d['items'] = world.items(); raw = world.raw(template, d); msg = W.Msg(raw, d)
             monitor.rescued((world.round_ms - world.time_left_ms) / 1000., float('inf')); monitor.rescues -= 1
             continue
@@ -289,7 +302,7 @@ def play_round(a, terrain, engine, mission, rows, spawn_seed, o, label='', start
         if idle >= monitor.window_s - 1e-9 and visible_gems(raw):
             world.rescues += 1
             ctrl.invalidate('legal_stuck_rescue', reset_actor=True)
-            d = world.respawn(d, d['native']['state']['position'], last_touch, world.clock_ms)
+            d = world.quick_respawn(d, d['native']['state']['position'], last_touch, world.clock_ms)
             d['items'] = world.items(); raw = world.raw(template, d); msg = W.Msg(raw, d)
             monitor.rescued(now_s, float('inf'))
     after = None

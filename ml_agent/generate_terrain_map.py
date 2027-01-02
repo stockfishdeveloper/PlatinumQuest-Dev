@@ -78,14 +78,41 @@ def _parse_vec(s):
     return tuple(float(v) for v in s.split())
 
 
-def parse_interiors(mis_path):
-    """All (dif_path, world_position) pairs placed by the mission."""
+def _interior_moves(name, block, text):
+    """True when the mission moves this InteriorInstance: it follows a path (PQ path objects carry a `Path` field)
+    or the mission's own script drives it (`<name>.moveonpath(...)`, HuntingAround's scenery). 2026-12-31."""
+    if re.search(r'^\s*path\s*=\s*"[^"]+"', block, re.I | re.M):
+        return True
+    return bool(name and re.search(r'\b' + re.escape(name) + r'\s*\.\s*moveonpath\s*\(', text, re.I))
+
+
+def parse_moving_interiors(mis_path):
+    """[(name, dif file name)] of the InteriorInstance blocks the mission moves. They are no part of the fixed
+    terrain: parse_interiors leaves them out, moving objects are handled by their own model."""
     text = open(mis_path, 'r', errors='replace').read()
     out = []
-    for m in re.finditer(r'new InteriorInstance\(\)\s*\{([^}]+)\}', text):
-        block = m.group(1)
+    for m in re.finditer(r'new InteriorInstance\(\s*([^)\s]*)\s*\)\s*\{([^}]+)\}', text):
+        f = re.search(r'interiorFile\s*=\s*"([^"]+)"', m.group(2))
+        if f and _interior_moves(m.group(1), m.group(2), text):
+            out.append((m.group(1), os.path.basename(f.group(1))))
+    return out
+
+
+def parse_interiors(mis_path):
+    """All (dif_path, world_position) pairs placed by the mission, the ones the mission moves left out.
+
+    2026-12-31: the block may carry a NAME (`new InteriorInstance(interiorguy) {`, ParPit's whole map): the old
+    pattern `InteriorInstance\\(\\)` skipped those, so ParPit had no geometry at all."""
+    text = open(mis_path, 'r', errors='replace').read()
+    out = []
+    for m in re.finditer(r'new InteriorInstance\(\s*([^)\s]*)\s*\)\s*\{([^}]+)\}', text):
+        block = m.group(2)
         f = re.search(r'interiorFile\s*=\s*"([^"]+)"', block)
         if not f:
+            continue
+        if _interior_moves(m.group(1), block, text):
+            print(f'  moving interior left out of the fixed terrain: {m.group(1) or "(no name)"} '
+                  f'{os.path.basename(f.group(1))}')
             continue
         pos_m = re.search(r'position\s*=\s*"([^"]+)"', block)
         rot_m = re.search(r'rotation\s*=\s*"([^"]+)"', block)
@@ -528,6 +555,7 @@ def main():
     np.savez_compressed(tmp_path, xs=xs, ys=ys, heights=heights, slope=stats['slopes'], friction=stats['frictions'],
                         grid_res=np.float32(args.grid_res),
                         map_name=np.array(mapname),
+                        moving_interiors=np.array(['%s|%s' % m for m in parse_moving_interiors(mis_path)], dtype=str),
                         z_bounds=np.array([z_min if z_min is not None else -1e9,
                                            z_max if z_max is not None else 1e9], dtype=np.float32))
     os.replace(tmp_path, npz_path)

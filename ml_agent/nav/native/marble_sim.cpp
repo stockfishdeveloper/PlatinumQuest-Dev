@@ -65,6 +65,7 @@ struct Material { double friction, restitution, force; };
 
 struct Contact {
     V3 normal, point; double distance; int triangle; int polygon; Material mat; V3 plane;
+    V3 sv; int mover1;   // moving floors: the surface's velocity in this slice, and 1 + the platform's index (0 = fixed geometry)
 };
 
 struct Event {   // kind: 1 ambiguous, 2 support, 3 jump, 4 collision, 5 solver limit
@@ -94,6 +95,17 @@ struct Map {
     double gx0 = 0, gy0 = 0, cell = 2.0; int gnx = 0, gny = 0;
     std::vector<int> gstart, gids;
     std::vector<int> stamp; int stamp_id = 0;
+    // 2027-01-01 (all standard Hunt maps): force objects (fans, tornados, magnets), see external_force below
+    struct Force { int kind; float radius, arc, strength, node[3], axis[3]; };
+    std::vector<Force> forces;
+    // 2027-01-01 moving floors (PathedInterior platforms), see "moving floors" above step()
+    struct Mover {
+        Map* geo = nullptr;                       // the platform's own polygons, at its place at export time
+        V3 export_origin{0, 0, 0}, offset{0, 0, 0}; double blo[3] = {0, 0, 0}, bhi[3] = {0, 0, 0};
+        std::vector<V3> P; std::vector<double> ms_next; std::vector<int> smooth; double total = 0;   // the marker path
+        double ref_path = 0; long long ref_clock = 0; int target = -1;   // path time at game clock ref_clock; -1 loops, -2 loops backward, >= 0 travels there and stops
+    };
+    std::vector<Mover> movers; bool movers_active = false;   // active = the state being stepped carries the game's platform report
 };
 
 // ------------------------------------------------------------------ broad phase (same set and order as np.flatnonzero)
@@ -421,24 +433,33 @@ struct Move { double x, y, yaw; bool jump, use, trigger1; };
 enum { E_OK = 0, E_MODE = 1, E_GRAVITY = 2, E_SS_NORMAL = 3, E_SCRIPT_POWER = 4, E_RANDOM_FORCE = 5, E_DIVERGED = 6 };
 
 // ------------------------------------------------------------------ cancel (GeneralPhysics.cancel)
-void cancel(V3& v, V3& w, const std::vector<Contact>& cs, bool centered, bool no_bounce, const State& s, double r) {
+// Moving floors (Marble::velocityCancel): the rule works on the velocity RELATIVE to the contact's surface (sv); the
+// "slide along" branch is only for surfaces that stand still; after the 7th round the touched platforms stand still for
+// the slice (squeeze rule) and the rounds go on. With no platform contact: the old seven rounds on the same numbers.
+struct MoverRun { float X[3]; V3 vel; double path; bool stopped, off; };
+void cancel(V3& v, V3& w, std::vector<Contact>& cs, bool centered, bool no_bounce, const State& s, double r,
+            bool* stopped_paths = nullptr, MoverRun* run = nullptr) {
     bool slide = centered;
     const Params& P = s.prm;
-    for (int iteration = 0; iteration < 7; iteration++) {
+    bool any_mover = false; for (const Contact& c : cs) if (c.mover1) { any_mover = true; break; }
+    const int rounds = any_mover ? 14 : 7;
+    for (int iteration = 0; iteration < rounds; iteration++) {
         bool changed = false;
-        for (const Contact& c : cs) {
+        for (Contact& c : cs) {
             V3 n = c.normal;
-            double dt = (v.z * n.z + v.y * n.y) + v.x * n.x;
+            const bool moving = c.sv.x != 0 || c.sv.y != 0 || c.sv.z != 0;
+            const V3 sv = sub(v, c.sv);
+            double dt = (sv.z * n.z + sv.y * n.y) + sv.x * n.x;
             if (!((iteration == 0 && dt < 0) || dt < -.0001)) continue;
             double speed = norm(v); V3 normal_v = mul(n, dt);
             if (no_bounce) v = sub(v, normal_v);
-            else if (!slide && dt > -P.max_dot_slide * speed) {
+            else if (!moving && !slide && dt > -P.max_dot_slide * speed) {
                 v = sub(v, normal_v); v = mul(unit(v), speed); slide = true;
             } else if (dt > -P.min_bounce_velocity) v = sub(v, normal_v);
             else {
                 double base = s.eff_active[4] ? .01 : s.eff_active[3] ? .9 : P.bounce_restitution;
                 double restitution = c.mat.restitution * base;
-                V3 tangent = sub(add(cross3(w, mul(neg(n), r)), v), mul(n, dt));
+                V3 tangent = sub(add(cross3(w, mul(neg(n), r)), sv), mul(n, dt));
                 double mag = norm(tangent);
                 if (mag > 1e-12) {
                     double friction = f32(P.bounce_kinetic_friction * c.mat.friction);
@@ -450,8 +471,73 @@ void cancel(V3& v, V3& w, const std::vector<Contact>& cs, bool centered, bool no
             }
             changed = true;
         }
+        if (any_mover && iteration >= 6 && stopped_paths && !*stopped_paths) {
+            *stopped_paths = true;
+            for (Contact& c : cs) { c.sv = V3{0, 0, 0}; if (c.mover1 && run) run[c.mover1 - 1].stopped = true; }
+            if (no_bounce) break;
+        }
         if (!changed) break;
     }
+}
+
+// ------------------------------------------------------------------ force fields (GeneralPhysics.external_force)
+// 2027-01-01: the engine's StaticShape::getForce summed over the map's force objects, in its float32 arithmetic and in the same
+// order as the Python port: within `radius` of the object's node, strength = (1 - dist / radius) * forceStrength; kind 0
+// spherical: along the offset; kind 1 field: along the fixed axis; kind 2 cone (fans): along the offset, scaled by
+// (cos - arc) / (1 - arc) where the cosine to the blowing axis is above arc. Marble::getExternalForces adds force / mass right
+// after gravity. Measured on Nadir's recorded round: the step without it was off on 465 of 576 steps near a fan, with it on none.
+V3 external_force(const Map& m, V3 p) {
+    float fx = 0.f, fy = 0.f, fz = 0.f; const float px = (float)p.x, py = (float)p.y, pz = (float)p.z;
+    for (const Map::Force& o : m.forces) {
+        const float vx = px - o.node[0], vy = py - o.node[1], vz = pz - o.node[2];
+        float sq = vx * vx; sq = sq + vy * vy; sq = sq + vz * vz;
+        const float dot = std::sqrt(sq);
+        if (o.radius < dot) continue;
+        float strength = 1.0f - dot / o.radius; strength = strength * o.strength;
+        if (o.kind == 0) {
+            if (dot != 0.f) { const float k = strength / dot; fx = fx + vx * k; fy = fy + vy * k; fz = fz + vz * k; }
+        } else if (o.kind == 1) {
+            fx = fx + o.axis[0] * strength; fy = fy + o.axis[1] * strength; fz = fz + o.axis[2] * strength;
+        } else if (dot != 0.f) {
+            const float inv = 1.0f / dot; const float ux = vx * inv, uy = vy * inv, uz = vz * inv;
+            float nd = o.axis[0] * ux; nd = nd + o.axis[1] * uy; nd = nd + o.axis[2] * uz;
+            if (o.arc < nd) {
+                const float w = nd - o.arc, den = 1.0f - o.arc;
+                fx = fx + ((ux * strength) * w) / den; fy = fy + ((uy * strength) * w) / den; fz = fz + ((uz * strength) * w) / den;
+            }
+        }
+    }
+    return V3{(double)fx, (double)fy, (double)fz};
+}
+
+// ------------------------------------------------------------------ moving floors
+// 2027-01-01. A platform follows its marker path (PathManager::getPathPosition: Linear, Accelerate, Spline pieces); the engine
+// gives it ONE velocity per 8 ms slice = (path point one slice on - where it is now) / slice, in float32, and moves it after
+// the marble (PathedInterior::computeNextPathStep / advance). Where it is at a game clock comes from one report of the game:
+// its path time at some clock, and its target (ms_set_mover_clock).
+V3 path_point(const Map::Mover& o, double ms) {
+    const int n = (int)o.P.size();
+    if (n == 0) return V3{0, 0, 0};
+    if (o.total <= 0 || n < 2) return o.P[0];
+    ms = pymin(pymax(ms, 0.0), o.total); int start = 0;
+    while (start + 1 < n && ms > o.ms_next[start]) { ms -= o.ms_next[start]; start++; }
+    const int end = (start + 1) % n; const double u = ms / pymax(1.0, o.ms_next[start]);
+    const V3 A = o.P[start], B = o.P[end]; const int kind = o.smooth[start];
+    if (kind == 0) return add(mul(A, 1 - u), mul(B, u));
+    if (kind == 2) { const double s = std::sin(u * 3.141592653589793 - 3.141592653589793 / 2) * 0.5 + 0.5; return add(mul(A, 1 - s), mul(B, s)); }
+    const int pre = start >= 1 ? start - 1 : n - 1, post = end + 1 < n ? end + 1 : 1;
+    const V3 p0 = o.P[pre], p3 = o.P[post]; const double t3 = std::pow(u, 3.0), t2 = std::pow(u, 2.0);
+    auto cr = [&](double a0, double a1, double a2, double a3) {
+        return 0.5 * ((((((3 * a1 - 3 * a2) + a3) - a0) * t3 + (((2 * a0 - 5 * a1) + 4 * a2) - a3) * t2) + (a2 - a0) * u) + 2 * a1); };
+    return V3{cr(p0.x, A.x, B.x, p3.x), cr(p0.y, A.y, B.y, p3.y), cr(p0.z, A.z, B.z, p3.z)};
+}
+inline V3 mover_origin(const Map::Mover& o, double path) { return add(path_point(o, path), o.offset); }
+inline double mover_path_after(const Map::Mover& o, double path, double ms) {
+    if (o.total <= 0) return path;
+    if (o.target == -1) return pymod(path + ms, o.total);
+    if (o.target == -2) return pymod(path - ms, o.total);
+    double delta = (double)o.target - path; if (delta < -ms) delta = -ms; else if (delta > ms) delta = ms;
+    return path + delta;
 }
 
 // ------------------------------------------------------------------ step (GeneralPhysics.step)
@@ -514,11 +600,44 @@ int step(Map& m, State& s, const Move& move, int dt_ms, std::vector<Event>& even
     }
     double total = dt_ms / 1000.; int iterations = 0;
     static thread_local std::vector<Contact> cs;
+    static thread_local std::vector<Contact> mcs, scs; static thread_local std::vector<MoverRun> run; static thread_local std::vector<unsigned char> touching;
+    const int nmov = m.movers_active ? (int)m.movers.size() : 0;
+    if (nmov) {   // where every platform is at this step's clock
+        run.resize(nmov); touching.assign(nmov, 0);
+        for (int k = 0; k < nmov; k++) {
+            const Map::Mover& o = m.movers[k]; MoverRun& q = run[k];
+            q.path = mover_path_after(o, o.ref_path, (double)(clock - o.ref_clock));
+            const V3 X = mover_origin(o, q.path); q.X[0] = (float)X.x; q.X[1] = (float)X.y; q.X[2] = (float)X.z;
+            q.vel = V3{0, 0, 0}; q.stopped = false; q.off = o.target == -3;   // -3: no report for this platform, left out
+        }
+    }
     std::vector<double> nf;
     while (total > 1e-10) {
         double chunk = pymin(.008, total), left = chunk;
+        if (nmov) {   // one velocity per platform for this slice, aimed at its path point one slice on
+            const int ms = (int)std::llround(chunk * 1000); const float msf = (float)ms;
+            for (int k = 0; k < nmov; k++) {
+                const Map::Mover& o = m.movers[k]; MoverRun& q = run[k]; q.stopped = false; if (q.off) continue;
+                q.path = mover_path_after(o, q.path, (double)ms); const V3 T = mover_origin(o, q.path);
+                float vx = (float)T.x - q.X[0]; vx = vx * 1000.f; vx = vx / msf;
+                float vy = (float)T.y - q.X[1]; vy = vy * 1000.f; vy = vy / msf;
+                float vz = (float)T.z - q.X[2]; vz = vz * 1000.f; vz = vz / msf;
+                q.vel = V3{(double)vx, (double)vy, (double)vz};
+            }
+        }
         while (left > 1e-10) {
             contacts(m, p, r, cs, &events);
+            if (nmov) {   // the platforms' contacts come first in the game's list (measured on Nadir), then the fixed ones
+                scs = cs; cs.clear();
+                for (int k = 0; k < nmov; k++) {
+                    const Map::Mover& o = m.movers[k]; const MoverRun& q = run[k]; touching[k] = 0; if (q.off) continue;
+                    const V3 d{(double)q.X[0] - o.export_origin.x, (double)q.X[1] - o.export_origin.y, (double)q.X[2] - o.export_origin.z};
+                    contacts(*o.geo, sub(p, d), r, mcs, nullptr);
+                    for (Contact c : mcs) { c.point = add(c.point, d); c.triangle = -1; c.polygon = -1; c.sv = q.vel; c.mover1 = k + 1; cs.push_back(c); touching[k] = 1; }
+                }
+                cs.insert(cs.end(), scs.begin(), scs.end());
+            }
+            bool stopped_paths = false;
             V3 control{0, 0, 0}, desired{0, 0, 0};
             const bool centered = move.x == 0 && move.y == 0;
             const V3 radius_up = mul(neg(gravity), r);
@@ -553,8 +672,9 @@ int step(Map& m, State& s, const Move& move, int dt_ms, std::vector<Event>& even
                 }
                 if (any_fragile) events.push_back(Event{1, 2, -1, p, V3{0, 0, 0}, 0});
             }
-            cancel(v, w, cs, centered, false, s, r);
+            cancel(v, w, cs, centered, false, s, r, &stopped_paths, nmov ? run.data() : nullptr);
             V3 A = mul(mul(gravity, P.gravity), s.eff_active[5] ? .25 : 1.);
+            if (!m.forces.empty()) A = add(A, dvs(external_force(m, p), P.has_mass ? P.mass : 1.));
             if (cs.empty()) A = add(A, mul(mul(direction, P.air_acceleration), s.eff_active[5] ? 2. : 1.));
             {   // force contacts
                 V3 sum{0, 0, 0}; int nfc = 0; double last_force = 0;
@@ -585,17 +705,17 @@ int step(Map& m, State& s, const Move& move, int dt_ms, std::vector<Event>& even
                 s.best_normal = n; s.has_best_normal = true;
                 events.push_back(Event{2, 0, c.triangle, n, V3{0, 0, 0}, 0});
                 if (move.jump) {
-                    double impulse = P.jump_impulse - pymax(0., f32(dot(v, n)));
+                    double impulse = P.jump_impulse - pymax(0., f32(dot(sub(v, c.sv), n)));
                     if (impulse > 0) { v = add(v, mul(n, impulse)); events.push_back(Event{3, 0, c.triangle, n, V3{0, 0, 0}, impulse}); }
                 }
             }
             for (auto& c : cs) {
                 double force = -dot(c.normal, A);
-                if (force > 0 && dot(v, c.normal) <= .0001) A = add(A, mul(c.normal, force));
+                if (force > 0 && dot(sub(v, c.sv), c.normal) <= .0001) A = add(A, mul(c.normal, force));
             }
             if (best >= 0) {
                 const Contact& c = cs[best]; V3 n = c.normal; double normal_force = nf[best];
-                V3 at_contact = add(cross3(w, mul(neg(n), r)), v);
+                V3 at_contact = sub(add(cross3(w, mul(neg(n), r)), v), c.sv);
                 double mag = norm(at_contact);
                 bool slipping = false; V3 angular_friction{0, 0, 0}, linear_friction{0, 0, 0};
                 if (mag > 1e-12) {
@@ -626,20 +746,47 @@ int step(Map& m, State& s, const Move& move, int dt_ms, std::vector<Event>& even
             }
             angular = add(angular, control);
             v = add(v, mul(A, left)); w = add(w, mul(angular, left));
-            cancel(v, w, cs, centered, true, s, r);
+            cancel(v, w, cs, centered, true, s, r, &stopped_paths, nmov ? run.data() : nullptr);
             double native_speed = f32(std::sqrt((v.z * v.z + v.y * v.y) + v.x * v.x));
             bool stationary = native_speed < .001;
-            Hit hit; bool hitting = !stationary && sweep_sphere(m, p, add(p, mul(v, left)), r, left, hit);
+            double move_time = left;
+            if (nmov) {   // Marble::computeFirstPlatformIntersect: a platform not touched yet only shortens the slice to the first touch
+                for (int k = 0; k < nmov; k++) {
+                    if (touching[k] || run[k].off) continue;
+                    const Map::Mover& o = m.movers[k]; const MoverRun& q = run[k];
+                    const V3 vrel = sub(v, q.vel);
+                    if (f32(std::sqrt(dot(vrel, vrel))) < .001) continue;
+                    const V3 d{(double)q.X[0] - o.export_origin.x, (double)q.X[1] - o.export_origin.y, (double)q.X[2] - o.export_origin.z};
+                    const V3 qp = sub(p, d); const double pq[3] = {qp.x, qp.y, qp.z}, vr[3] = {vrel.x, vrel.y, vrel.z}; bool away = false;
+                    for (int i = 0; i < 3; i++) { const double reach = std::fabs(vr[i]) * move_time + r + .5; if (pq[i] < o.blo[i] - reach || pq[i] > o.bhi[i] + reach) away = true; }
+                    if (away) continue;
+                    Hit h;
+                    if (sweep_sphere(*o.geo, qp, add(qp, mul(vrel, move_time)), r, move_time, h)) { const double t = move_time * h.t; if (t < move_time) move_time = t; }
+                }
+            }
+            Hit hit; bool hitting = !stationary && sweep_sphere(m, p, add(p, mul(v, move_time)), r, move_time, hit);
+            double elapsed;
             if (hitting) {
-                double elapsed = left * hit.t; p = hit.center;
+                elapsed = move_time * hit.t; p = hit.center;
                 v = sub(v, mul(A, left - elapsed)); w = sub(w, mul(angular, left - elapsed));
                 events.push_back(Event{4, 0, hit.triangle, hit.normal, hit.point, hit.t});
-                left -= elapsed;
                 if (elapsed < 1e-9) p = add(p, mul(hit.normal, 1e-8));
             } else {
-                if (!stationary) p = add(p, mul(v, left));
-                left = 0.;
+                elapsed = move_time;
+                if (!stationary) p = add(p, mul(v, move_time));
+                if (move_time < left) { v = sub(v, mul(A, left - move_time)); w = sub(w, mul(angular, left - move_time)); }
             }
+            if (nmov) {   // PathedInterior::advance: the platforms move after the marble, by the time the marble used
+                const float sf = (float)(elapsed * 1000.0);
+                for (int k = 0; k < nmov; k++) {
+                    MoverRun& q = run[k];
+                    if (q.stopped || (q.vel.x == 0 && q.vel.y == 0 && q.vel.z == 0)) continue;
+                    float a = (float)q.vel.x * sf; a = a / 1000.f; q.X[0] = q.X[0] + a;
+                    a = (float)q.vel.y * sf; a = a / 1000.f; q.X[1] = q.X[1] + a;
+                    a = (float)q.vel.z * sf; a = a / 1000.f; q.X[2] = q.X[2] + a;
+                }
+            }
+            if (hitting || move_time < left) left -= elapsed; else left = 0.;
             if (!(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) || norm(v) > 1000) return E_DIVERGED;
             iterations++;
             if (iterations > 10) {
@@ -666,7 +813,7 @@ int step(Map& m, State& s, const Move& move, int dt_ms, std::vector<Event>& even
 }  // namespace
 
 // ------------------------------------------------------------------ C API
-DLL int ms_abi() { return 15; }   // 15 (2026-12-27): route lookups on cut-off nodes (g_route_mode, visible_node)
+DLL int ms_abi() { return 17; }   // 17 (2027-01-01): moving floors (ms_add_mover, ms_set_mover_clock, ms_set_movers_active); 16 (2027-01-01): force fields (ms_set_forces); 15: route lookups on cut-off nodes
 DLL void ms_set_route_mode(int mode) { g_route_mode = mode; }   // terrain.route_lookup_mode() (see controllers.inc)
 DLL int ms_get_route_mode() { return g_route_mode; }
 // visible_node for Python callers (TerrainGrid.visible_node, crossings.reachable): returns 0 = none, 1 = own node, 2 = a neighbour; out = {k, j, i, value}
@@ -725,6 +872,36 @@ DLL void ms_add_object(void* h, long long oid, const float* inverse16, const flo
 }
 
 DLL void ms_destroy(void* h) { delete (Map*)h; }
+// 2027-01-01 moving floors: one platform = its own geometry handle (ms_create + ms_set_polygons of its polygons at the place of
+// the export), the object's origin at export time, the path offset (origin = path point + offset) and the marker path
+// (positions, ms to the next marker, smoothing 0 linear / 1 spline / 2 accelerate). Returns the platform's index.
+DLL int ms_add_mover(void* h, void* geo, const double* export_origin, const double* offset, int nmark, const double* P,
+                     const double* ms_next, const int* smooth) {
+    Map* m = (Map*)h; Map::Mover o; o.geo = (Map*)geo; o.export_origin = load(export_origin); o.offset = load(offset);
+    for (int i = 0; i < nmark; i++) { o.P.push_back(load(P + (size_t)i * 3)); o.ms_next.push_back(ms_next[i]); o.smooth.push_back(smooth[i]); }
+    o.total = 0; for (int i = 0; i + 1 < nmark; i++) o.total += o.ms_next[i];
+    for (int k = 0; k < 3; k++) { o.blo[k] = 1e300; o.bhi[k] = -1e300; }
+    for (int i = 0; i < o.geo->ntri; i++) for (int k = 0; k < 3; k++) {
+        o.blo[k] = pymin(o.blo[k], o.geo->lo[(size_t)i * 3 + k]); o.bhi[k] = pymax(o.bhi[k], o.geo->hi[(size_t)i * 3 + k]); }
+    m->movers.push_back(o); return (int)m->movers.size() - 1;
+}
+// the game's report for platform k: its path time (ms) at game clock ref_clock, and its target (-1 / -2 loop, >= 0 travel and stop)
+DLL void ms_set_mover_clock(void* h, int k, double ref_path, long long ref_clock, int target) {
+    Map* m = (Map*)h; if (k < 0 || k >= (int)m->movers.size()) return;
+    m->movers[k].ref_path = ref_path; m->movers[k].ref_clock = ref_clock; m->movers[k].target = target;
+}
+DLL void ms_clear_movers(void* h) { ((Map*)h)->movers.clear(); }
+// 1 while the states being stepped carry the game's platform report, 0 otherwise (the platforms are then left out, as before)
+DLL void ms_set_movers_active(void* h, int on) { ((Map*)h)->movers_active = on != 0; }
+// 2027-01-01: the map's force objects, rows of 10 floats [kind (0 spherical, 1 field, 2 cone), radius, arc, strength, node xyz, axis xyz]
+DLL void ms_set_forces(void* h, int n, const float* rows) {
+    Map* m = (Map*)h; m->forces.clear();
+    for (int i = 0; i < n; i++) {
+        const float* r = rows + i * 10; Map::Force f; f.kind = (int)r[0]; f.radius = r[1]; f.arc = r[2]; f.strength = r[3];
+        for (int k = 0; k < 3; k++) { f.node[k] = r[4 + k]; f.axis[k] = r[7 + k]; }
+        m->forces.push_back(f);
+    }
+}
 
 // One physics step. move = [x, y, yaw, jump, use, trigger1]. events_out rows of 11 doubles:
 // [kind, sub, triangle, a.x, a.y, a.z, b.x, b.y, b.z, value, 0]. Returns an error code (0 = ok).

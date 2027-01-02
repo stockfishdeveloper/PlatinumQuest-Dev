@@ -5,6 +5,7 @@ the port. This is NOT the native engine or a certification of future landings.
 """
 import copy
 from nav.marble_dynamics.state_copy import clone as clone_state
+from nav.marble_dynamics.forces import external_force
 import gzip
 import hashlib
 import json
@@ -79,8 +80,14 @@ class GeneralPhysics:
             membership.extend([len(seen)-1]*(len(polygon['vertices'])-2))
         if len(membership)!=len(mesh.triangles):raise ValueError('Native fan membership mismatch')
         self.polygon_ids=np.asarray(membership)
-        from nav.marble_dynamics.contact_order import NativeContactOrder
-        self.contact_order=NativeContactOrder(mesh,self.polygons)
+        from nav.marble_dynamics.contact_order import shared_order
+        self.contact_order=shared_order(mesh,self.polygons)      # one per map file in a process
+        # 2027-01-01: fans, tornados, magnets of the map (nav/marble_dynamics/forces.py); empty on most maps
+        from nav.marble_dynamics.forces import force_objects
+        self.force_objects=force_objects(mesh.info)
+        # 2027-01-01: the map's moving platforms (nav/marble_dynamics/movers.py); empty on most maps
+        from nav.marble_dynamics.movers import load_movers
+        self.movers=load_movers(mesh)
 
     def contacts(self,p,radius,ambiguities=None):
         # Group fan triangles by native polygon before selecting its closest point.
@@ -186,6 +193,10 @@ class GeneralPhysics:
         return side,forward
 
     def step(self,state,move,dt_ms=16,diagnostic=False):
+        if self.movers and state.get('platforms') is not None:
+            # moving floors: a map with platforms and a state that carries the game's platform report
+            from nav.marble_dynamics.movers import step_moving
+            return step_moving(self,state,move,dt_ms,diagnostic)
         s=clone_state(state);params=s['parameters'];r=float(np.float32(s['radius']))
         s['radius']=r
         for key,value in params.items():
@@ -243,6 +254,7 @@ class GeneralPhysics:
                                                   reason='Near-zero first contact can change slide/bounce branch before later impact'))
                 v,w=self.cancel(v,w,contacts,centered,False,s,params)
                 A=gravity*params['gravity']*(.25 if s['effects'][5][0] else 1.)
+                if self.force_objects:A=A+external_force(self.force_objects,p)/params.get('mass',1.)      # Marble::getExternalForces
                 if not contacts:A+=direction*params['air_acceleration']*(2. if s['effects'][5][0] else 1.)
                 force_contacts=[c for c in contacts if c['material']['force']!=0]
                 if force_contacts:

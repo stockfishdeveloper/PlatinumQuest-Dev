@@ -983,6 +983,9 @@ def play_round(env, world, journal_folder):
             key, distance = planner.progress_for()
             idle = monitor.observe(simulation_time(env), key, distance,
                                    picked=outcome['gem_delta'], fell=outcome['fell'], gems=[goal_key(g) for g in visible_gems(raw)])
+            if getattr(planner.controller, 'planned_wait', False):
+                # 2027-01-01: waiting for a moving platform or riding it (nav/trip_search/lift.py) is the plan, not a stuck marble
+                monitor.last_progress = simulation_time(env); idle = 0.
             if idle >= monitor.window_s - 1e-9 and visible_gems(raw):
                 # 8 s without progress: the legal quick respawn (as in the pools), then plan again
                 context = env.msg.dynamics.get('game_context', {})

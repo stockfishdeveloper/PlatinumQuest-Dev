@@ -27,10 +27,16 @@ def init(name):
         from nav.native.marble_sim import _ptr
         a = W.planner_args(name); terrain, engine = W.setup(a, name)
     sim = engine.native_sim; g = a.geometry_terrain
-    rows0 = W.load_journal(W.journal_path('overnight_20261026/spawn1_explore_candidate', name, 5150321))
+    rows0 = W.load_journal(W.template_journal(name))
     tmpl = copy.deepcopy(FR.go_row(rows0, 1e12)['before']['native']['state'])
     tmpl['held'] = 0; tmpl['effects'] = [[False, 0] for _ in range(6)]; tmpl['velocity'] = [0., 0., 0.]; tmpl['spin'] = [0., 0., 0.]
     GEMS = np.asarray(H.MissionHunt(name).gem_positions, dtype=float)[:, :3]; ghash = {}
+    from nav.marble_dynamics import lift_stops as LS      # 2027-01-01 lifts: the approach point of every platform stop is a target too
+    extra = LS.lift_points(engine)
+    if len(extra): GEMS = np.vstack([GEMS, extra])
+    from nav.marble_dynamics import teleports as TP       # 2027-01-01 teleport pads: the floor point under every pad is a target too
+    extra = TP.points(engine)
+    if len(extra): GEMS = np.vstack([GEMS, extra])
     for gi, gp in enumerate(GEMS):
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):

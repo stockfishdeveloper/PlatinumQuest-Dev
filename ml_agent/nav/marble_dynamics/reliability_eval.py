@@ -1828,6 +1828,7 @@ def full_round_branch(env,proc,name,seed,kind,args,terrain,engine,checkpoint_has
             idle=monitor.observe(simulation_time(env),goal_key(target) if target is not None else None,distance,
                 picked=outcome['gem_delta'],fell=outcome['fell'],gems=[goal_key(g) for g in visible_gems(raw)],
                 groups_completed=(env.replay_world or {}).get('group_completions'))
+            if getattr(controller,'planned_wait',False):monitor.last_progress=simulation_time(env);idle=0.   # 2027-01-01: waiting for a moving platform or riding it (nav/trip_search/lift.py) is the plan, not a stuck marble
             accepted=(attempt_stuck_rescue(env,controller,monitor,idle)
                       if not countdown and visible_gems(raw) and not outcome['fell'] else None)
             if accepted is not None:

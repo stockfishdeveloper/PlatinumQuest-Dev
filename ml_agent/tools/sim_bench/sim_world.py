@@ -213,3 +213,17 @@ def load_journal(path):
 
 def journal_path(pool, name, seed):
     return os.path.join(ML, 'dynamics_reports', pool, name, str(seed), 'physics_plan', '1', 'decisions.jsonl.gz')
+
+
+def template_journal(name):
+    """The recorded planner round the model builders take a map's marble state from (radius, physics constants, effect
+    slots; the round must be one of THIS map). The first ten maps keep the round their models were built from; a map
+    added later (2026-12-31, all standard Hunt maps) uses its first recorded round under dynamics_reports/all_maps."""
+    path = journal_path('overnight_20261026/spawn1_explore_candidate', name, 5150321)
+    if os.path.exists(path):
+        return path
+    import glob
+    found = sorted(glob.glob(os.path.join(ML, 'dynamics_reports', 'all_maps', name, name, '*', 'physics_plan', '1', 'decisions.jsonl.gz')))
+    if not found:
+        raise FileNotFoundError(name + ': no recorded planner round under dynamics_reports/all_maps/' + name)
+    return found[0]

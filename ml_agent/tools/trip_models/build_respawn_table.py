@@ -20,7 +20,7 @@ def map_engine(name):
     sys.path.insert(0, os.path.join(os.getcwd(), 'tools', 'sim_bench'))
     import sim_world as W, full_round as FR
     _, engine = W.setup(W.planner_args(name), name)
-    rows = W.load_journal(W.journal_path('overnight_20261026/spawn1_explore_candidate', name, 5150321))
+    rows = W.load_journal(W.template_journal(name))
     state = copy.deepcopy(FR.go_row(rows, 1e12)['before']['native']['state'])
     state.update(held=0, effects=[[False, 0] for _ in range(6)], velocity=[0.] * 3, spin=[0.] * 3)
     return engine, state

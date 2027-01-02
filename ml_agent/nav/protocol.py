@@ -111,6 +111,13 @@ def parse_message(line: str) -> GameMessage:
     if len(dynamics_fields) > 1:
         raise ValueError('Duplicate synchronized dynamics telemetry')
     dynamics = json.loads(dynamics_fields[0]) if dynamics_fields else None
+    if dynamics is not None:
+        # 2027-01-01 moving floors: the game reports each platform's path time, target and place (mlAgent.cs
+        # liveDynamicsPlatforms); it rides in the marble state so every prediction from this state can place the platforms
+        _native = dynamics.get('native'); _rows = (dynamics.get('game_context') or {}).get('platforms')
+        if _rows and isinstance(_native, dict) and isinstance(_native.get('state'), dict):
+            _native['state']['platforms'] = (int(_native.get('frame_clock_ms', _native['state'].get('clock_ms', 0))),
+                                             tuple(tuple(float(x) for x in row) for row in _rows))
     return GameMessage('obs', obs=np.asarray(obs[:RAW_DIM], dtype=np.float32), gem_delta=gem_delta,
                        oob=oob, done=done, tick=tick, fields=parts, raw=line,
                        extra=np.asarray(obs[RAW_DIM:], dtype=np.float64) if len(obs) > RAW_DIM else None,

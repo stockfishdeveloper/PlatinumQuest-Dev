@@ -28,12 +28,30 @@ def _ptr(a):
     return a.ctypes.data_as(_P)
 
 
+# 2027-01-01 moving floors: simulators of a map with platforms, and the platform report (state['platforms']) they run on.
+# Every compiled entry point packs its start state with NativeSim.pack; a state with another report than the last one
+# (or with none) tells those simulators first (nav/marble_dynamics/movers.native_sync). Maps without platforms: one
+# dictionary lookup per pack, nothing else.
+_MOVER_SIMS = []
+_PLATFORMS = [None]
+
+
+def _platforms_changed(platforms):
+    import weakref
+    _PLATFORMS[0] = platforms
+    from nav.marble_dynamics.movers import native_sync
+    for ref in list(_MOVER_SIMS):
+        sim = ref()
+        if sim is None: _MOVER_SIMS.remove(ref)
+        else: native_sync(sim, platforms)
+
+
 class NativeSim:
     def __init__(self, engine, dll=None):
         self.lib = ctypes.CDLL(str(dll or DEFAULT_DLL))
         L = self.lib
         L.ms_abi.restype = ctypes.c_int
-        if L.ms_abi() != 15:   # 15 (2026-12-27): route lookups on cut-off nodes (ms_set_route_mode, ms_visible_node); 14: short-landing controls (Q_SIZE 64)
+        if L.ms_abi() != 17:   # 17 (2027-01-01): moving floors (ms_add_mover, ms_set_mover_clock, ms_set_movers_active); 16 (2027-01-01): force fields (ms_set_forces); 15 (2026-12-27): route lookups on cut-off nodes (ms_set_route_mode, ms_visible_node); 14: short-landing controls (Q_SIZE 64)
             raise ValueError('Incompatible marble_sim ABI')
         L.ms_state_size.restype = ctypes.c_int
         if L.ms_state_size() != S_SIZE:
@@ -118,6 +136,21 @@ class NativeSim:
             flat = arr([pid for h in hp for pid in h] or [0], np.int32)
             L.ms_add_object(self.handle, int(oid), _ptr(inv), _ptr(scale), len(hp), _ptr(hlo), _ptr(hhi), _ptr(blo), _ptr(bhi),
                             _ptr(bstart), _ptr(bcount), len(idx), _ptr(idx), _ptr(off), _ptr(flat))
+        # 2027-01-01: the map's fans, tornados, magnets (nav/marble_dynamics/forces.py); a map without any sets nothing
+        forces = getattr(engine, 'force_objects', None)
+        if forces:
+            from nav.marble_dynamics.forces import native_rows
+            rows = arr(native_rows(forces), np.float32)
+            L.ms_set_forces.restype = None; L.ms_set_forces.argtypes = [_P, ctypes.c_int, _P]
+            L.ms_set_forces(self.handle, len(forces), _ptr(rows))
+        # 2027-01-01: the map's moving platforms (nav/marble_dynamics/movers.py); a map without any sets nothing
+        self._movers = []
+        movers = getattr(engine, 'movers', None)
+        if movers:
+            import weakref
+            from nav.marble_dynamics.movers import native_attach, native_sync
+            native_attach(self, engine, movers, arr)
+            _MOVER_SIMS.append(weakref.ref(self)); native_sync(self, _PLATFORMS[0])
         self._keep = keep
         self._in = np.zeros(S_SIZE); self._out = np.zeros(S_SIZE); self._move = np.zeros(6)
         self._events = np.zeros((256, 11)); self._nev = ctypes.c_int(0)
@@ -194,6 +227,8 @@ class NativeSim:
     # ---------------------------------------------------------------- state <-> packed array
     @staticmethod
     def pack(s, out):
+        if s.get('platforms') is not _PLATFORMS[0] and (_MOVER_SIMS or _PLATFORMS[0] is not None):
+            _platforms_changed(s.get('platforms'))      # moving floors: the platform report this state carries (or none)
         out[0:3] = s['position']; out[3:6] = s['velocity']; out[6:9] = s['spin']
         out[9] = s['radius']; out[10] = s['yaw']; out[11] = s.get('next_yaw', 0.); out[12] = s.get('pitch', .45)
         out[13] = 1. if s.get('smooth_camera', False) else 0.; out[14:17] = s['gravity_direction']

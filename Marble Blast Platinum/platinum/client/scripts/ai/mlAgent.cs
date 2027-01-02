@@ -80,7 +80,37 @@ function MLAgent::liveDynamicsGameContext() {
     return "{\"available\":true,\"respawns\":" @ (%cl.respawns + 0)
         @ ",\"automatic_oob_key_requests\":" @ ($MLAgent::AutomaticOOBKeyRequests + 0)
         @ ",\"pending_automatic_oob\":" @ (isEventPending($MLAgent::OOBRespawnSchedule) ? "true" : "false")
-        @ ",\"can_quick_respawn\":" @ (%cl.canQuickRespawn ? "true" : "false") @ "}";
+        @ ",\"can_quick_respawn\":" @ (%cl.canQuickRespawn ? "true" : "false")
+        @ ",\"platforms\":" @ MLAgent::liveDynamicsPlatforms() @ "}";
+}
+
+function MLAgent::liveDynamicsPlatforms() {
+    // 2027-01-01 moving floors: every moving platform the marble's physics touches (the client's PathedInterior objects):
+    // [id, path time ms, target (-1 loops, -2 loops backward, >= 0 travels there and stops), x, y, z]. Read-only.
+    // The planner places each platform on its path from this (nav/marble_dynamics/movers.py). "[]" on maps without any.
+    if (!isObject(ServerConnection)) return "[]";
+    // the list of platform objects is built once per loaded mission and again if one of them is gone (a new load)
+    %key = ServerConnection.getId() @ ":" @ $Server::MissionFile;
+    %fresh = ($MLAgent::PlatformListFor $= %key);
+    for (%i = 0; %fresh && %i < $MLAgent::PlatformCount; %i++)
+        if (!isObject($MLAgent::PlatformObject[%i])) %fresh = false;
+    if (!%fresh) {
+        $MLAgent::PlatformListFor = %key;
+        $MLAgent::PlatformCount = 0;
+        for (%i = 0; %i < ServerConnection.getCount(); %i++) {
+            %o = ServerConnection.getObject(%i);
+            if (%o.getClassName() $= "PathedInterior") { $MLAgent::PlatformObject[$MLAgent::PlatformCount] = %o; $MLAgent::PlatformCount++; }
+        }
+    }
+    %out = "";
+    for (%i = 0; %i < $MLAgent::PlatformCount; %i++) {
+        %o = $MLAgent::PlatformObject[%i];
+        if (!isObject(%o)) continue;
+        %p = %o.getPosition();
+        %out = %out @ (%out $= "" ? "" : ",") @ "[" @ %o.getId() @ "," @ %o.getPathPosition() @ "," @ %o.getTargetPosition()
+            @ "," @ getWord(%p, 0) @ "," @ getWord(%p, 1) @ "," @ getWord(%p, 2) @ "]";
+    }
+    return "[" @ %out @ "]";
 }
 
 function MLAgent::liveDynamicsItems() {

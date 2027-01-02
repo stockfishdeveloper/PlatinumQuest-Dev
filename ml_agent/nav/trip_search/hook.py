@@ -1239,3 +1239,9 @@ atexit.register(lambda: print('TRIPHOOK10 counts', {k: (round(v, 2) if isinstanc
 
 import nav.trip_search.respawn as RESPAWN      # falling off the map as a way to travel, after everything above is in place
 RESPAWN.attach(sys.modules[__name__])
+
+import nav.trip_search.lift as LIFT            # a moving platform as a way to travel (2027-01-01), outermost
+LIFT.attach(sys.modules[__name__])
+
+import nav.trip_search.teleport as TELEPORT    # a teleport pad as a way to travel (2027-01-01), outermost
+TELEPORT.attach(sys.modules[__name__])

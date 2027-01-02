@@ -28,8 +28,7 @@ import os
 MODEL_DIR = os.environ.get('PQ_TRIP_MODELS') or os.path.join(os.path.expanduser('~'), 'pq_trip_models')
 # The sim has no worker processes and no real clock: searches run inline with expansion budgets that stand for the time, and 'on the plan'
 # is exact. These are the settings the sim screens of 2026-12-28 ran with (full_round.py passes sim=True).
-SIM_SETTINGS = dict(T_SEARCHERS='0', T_BUDGET='600', T_BOX_MS='0', T_ON_U='.02', T_GAPF='4', T_GRATE='10000',
-                    PQ_RESPAWN='0')      # tools/sim_bench/hunt_world.py puts a fallen marble at the far spawn point, the game at the near one: no respawn travel in the sim until that is fixed
+SIM_SETTINGS = dict(T_SEARCHERS='0', T_BUDGET='600', T_BOX_MS='0', T_ON_U='.02', T_GAPF='4', T_GRATE='10000')
 _HOOK = [None]
 
 

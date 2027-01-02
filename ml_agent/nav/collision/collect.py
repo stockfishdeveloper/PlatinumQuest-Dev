@@ -232,6 +232,55 @@ def physics_checks(mesh, env, seed):
                 contacts=sum(x['teleport_accepted'] and not x['respawn_interrupted'] and x['contact_seen'] for x in results), results=results)
 
 
+MOVING_CLASSES = ('PathedInterior',)
+MESH_KEYS = ('triangles', 'normals', 'material_ids', 'object_ids', 'surface_keys', 'planes', 'boundary_edges')
+
+
+def separate_moving(path):
+    """MOVING PLATFORMS LEAVE THE FIXED MAP (2027-01-01, all standard Hunt maps). The engine export holds every collider at the
+    place it had at export time, so a moving platform (engine class PathedInterior: it slides along a marker path, it never
+    turns) came out as fixed floor at a chance place, and the planner planned over floor that is somewhere else when the marble
+    arrives. Measured on Nadir's first recorded round: the only decisions more than 0.2 u off the planner's prediction were two
+    touches of a platform. This moves the platforms' triangles into arrays of their own in the same file (moving_triangles,
+    moving_normals, ...: the shape at export time, for a moving-body model; no loader of today reads them) and their polygon
+    lines from the archived snapshot (which GeneralPhysics reads for polygon membership) into <snapshot>.moving.gz, then
+    updates both hashes and the triangle count in <map>.json. The object records stay in <map>.json. Returns the number of
+    platforms taken out (0 = the map has none, or it was done before; safe to call twice)."""
+    path = Path(path); js = path.with_suffix('.json'); info = json.loads(js.read_text())
+    ids = {o['id'] for o in info['objects'] if o.get('class') in MOVING_CLASSES}
+    if not ids:
+        return 0
+    with np.load(path, allow_pickle=False) as d:
+        arrays = {k: d[k] for k in d.files}
+    move = np.isin(arrays['object_ids'], list(ids))
+    raw_path = path.parent / info['raw_snapshot_file']
+    lines = gzip.decompress(raw_path.read_bytes()).decode().splitlines(keepends=True)
+    moving = ['"polygon"' in line and json.loads(line).get('kind') == 'polygon' and json.loads(line).get('object_id') in ids
+              for line in lines]
+    if not move.any() and not any(moving):
+        return 0
+    if move.any():
+        out = {k: arrays[k][~move] for k in MESH_KEYS}
+        out.update({'moving_' + k: arrays[k][move] for k in MESH_KEYS})
+        tmp = path.with_suffix('.tmp.npz')
+        np.savez_compressed(tmp, **out)
+        os.replace(str(tmp), str(path))
+        info['moving_triangles'] = int(move.sum()); info['triangles'] = int((~move).sum())
+    if any(moving):
+        keep = ''.join(l for l, m in zip(lines, moving) if not m).encode()
+        gone = ''.join(l for l, m in zip(lines, moving) if m).encode()
+        Path(str(raw_path) + '.moving.gz').write_bytes(gzip.compress(gone, mtime=0))
+        tmp = Path(str(raw_path) + '.tmp')
+        tmp.write_bytes(gzip.compress(keep, mtime=0))
+        os.replace(str(tmp), str(raw_path))
+        info['raw_snapshot_sha256'] = hashlib.sha256(keep).hexdigest(); info['moving_polygons'] = int(sum(moving))
+    info['mesh_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    info['moving_note'] = ('moving platforms are apart: moving_* arrays of the npz and <snapshot>.moving.gz, at their place at '
+                           'export time (nav.collision.collect.separate_moving)')
+    atomic_json(js, info)
+    return len(ids)
+
+
 def collect(name, index, args, audit):
     work = Path(os.environ['TEMP']) / 'pq_checks/collision_maps_20261011'
     work.mkdir(parents=True, exist_ok=True)
@@ -275,8 +324,12 @@ def collect(name, index, args, audit):
         os.replace(str(tmp),str(saved_raw))
         info['raw_snapshot_file'] = str(saved_raw.relative_to(args.output)).replace('\\','/')
         atomic_json(output.with_suffix('.json'),info)
+        # 2026-12-31: blocks that share class, file and position (Epicenter: one DIF twice at the same place, turned) each
+        # match all their runtime twins; covered = as many runtime objects as mission blocks with that same match list
+        twins = collections.Counter(tuple(sorted(x['runtime_matches'])) for x in info['source_object_coverage'])
         missing = [x for x in info['source_object_coverage'] if x['class_name'] in
-                   ('InteriorInstance','TSStatic') and len(x['runtime_matches'])!=1]
+                   ('InteriorInstance','TSStatic') and (not x['runtime_matches'] or
+                   len(x['runtime_matches'])!=twins[tuple(sorted(x['runtime_matches']))])]
         if missing:
             raise RuntimeError('Missing source colliders: '+str(missing))
         # Independently account for every hull-referenced DIF surface. A whole
@@ -313,6 +366,12 @@ def collect(name, index, args, audit):
         physical = physics_checks(mesh, env, 20261011+index)
         atomic_json(args.output/(name+'.validation.json'), dict(mesh_sha256=info['mesh_sha256'],
                     rays=report, sweeps=sweep_report, physics=physical))
+        # 2027-01-01: the checks above compare against the game, which holds the moving platforms where they were; after them
+        # the platforms leave the fixed map (see separate_moving). The validation file keeps the hash it was made with.
+        separated = separate_moving(output)
+        if separated:
+            info = json.loads(output.with_suffix('.json').read_text())
+            print('moving platforms taken out of the fixed map: %d (%d triangles)' % (separated, info.get('moving_triangles', 0)), flush=True)
         print(json.dumps(dict(map=name, triangles=info['triangles'], objects=len(info['objects']),
                               classes=dict(collections.Counter(o['class'] for o in info['objects'])),
                               ray_counts=report['counts'], max_error=report['max_point_error_u'],
@@ -343,12 +402,26 @@ def main():
     config = json.loads((ML/'configs/real_maps_20261009.json').read_text())
     inventory = json.loads((ML/'docs/MAP_REPRESENTATION_AUDIT_2026-10-11.json').read_text())
     by_name = {x['map']: x for x in inventory['maps']}
+    # 2026-12-31: maps registered with tools/register_map.py (the standard Hunt maps beyond the first ten) have their
+    # rows in a second audit file; the first ten keep their rows and their positions in the list (the check seeds)
+    order = list(config['maps'])
+    standard = ML/'docs/MAP_AUDIT_STANDARD_HUNT.json'
+    if standard.exists():
+        for x in json.loads(standard.read_text(encoding='utf-8'))['maps']:
+            by_name.setdefault(x['map'], x)
+            if x['map'] not in order:
+                order.append(x['map'])
     results = []
     existing = args.output/'collection.json'
     if existing.exists():
         results = json.loads(existing.read_text())['maps']
     for name in args.maps or config['maps']:
-        row = collect(name, config['maps'].index(name), args, by_name[name])
+        if name not in by_name:
+            raise SystemExit(name+': not registered; run python tools/register_map.py '+name+' first')
+        if by_name[name].get('moving_interiors'):
+            raise SystemExit(name+': geometry that moves ('+', '.join(by_name[name]['moving_interiors'])
+                             +'); the fixed collision map of this map waits for the moving-object model')
+        row = collect(name, order.index(name), args, by_name[name])
         results = [r for r in results if r['map']!=name]+[row]
         atomic_json(args.output/'collection.json', dict(maps=results, training_started=False))
 

@@ -1143,7 +1143,11 @@ def mission_inbounds(metadata):
     if len(rotation)!=4 or rotation[3]!=0 or poly.shape!=(12,) or scale.shape!=(3,) or np.any(scale<=0):
         raise ValueError('Unsupported InBoundsTrigger representation')
     edges=poly[3:].reshape(3,3)
-    if not np.array_equal(np.abs(edges),np.eye(3)):raise ValueError('Non-axis-aligned trigger polyhedron')
+    # 2026-12-31: the box's size may sit in the polyhedron's edges (GemsAhoy "158 0 0 / 0 94 0 / 0 0 30", scale 1 1 8)
+    # as well as in the scale; any three edges along three different axes are an axis-aligned box. Unit edges, the
+    # only form the first ten maps use, read as before.
+    if not np.array_equal((edges!=0).astype(int).sum(axis=1),[1,1,1]) or not np.array_equal(np.abs(edges).argmax(axis=1),[0,1,2]):
+        raise ValueError('Non-axis-aligned trigger polyhedron')
     corners=np.asarray([poly[:3]+np.asarray([a,b,c])@edges for a in (0,1) for b in (0,1) for c in (0,1)])
     world=corners*scale+v['position'];return world.min(axis=0),world.max(axis=0)
 

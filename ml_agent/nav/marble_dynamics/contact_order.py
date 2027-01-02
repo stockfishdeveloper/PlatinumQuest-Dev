@@ -54,7 +54,10 @@ class NativeContactOrder:
                 if not possible:raise ValueError('No exported polygon for DIF surface '+str((oid,sid,plane,material,len(points))))
                 distances=[np.linalg.norm(polygons[pid]['vertices'].mean(axis=0)-world.mean(axis=0)) for pid in possible]
                 pid=possible[int(np.argmin(distances))]
-                error=float(np.max(np.min(np.linalg.norm(world[:,None,:]-polygons[pid]['vertices'][None,:,:],axis=2),axis=1)))
+                fit=lambda q:float(np.max(np.min(np.linalg.norm(world[:,None,:]-polygons[q]['vertices'][None,:,:],axis=2),axis=1)))
+                error=fit(pid)
+                if error>.001:      # 2027-01-01: two polygons of one plane can share their middle (GalacticIslands): then the corners decide
+                    pid=min(possible,key=fit);error=fit(pid)
                 if error>.001:raise ValueError('Source surface/export vertex mismatch '+str((oid,sid,error)))
                 maximum_error=max(maximum_error,error);surface_polygons[sid]=pid
             hlo=np.asarray([[h.minX,h.minY,h.minZ] for h in interior.convexHulls],np.float32)
@@ -114,3 +117,18 @@ class NativeContactOrder:
                 group.sort(key=lambda c:ranks.get(c['polygon_id'],len(ranks)+c['polygon_id']))
             result.extend(group)
         return result
+
+
+_SHARED={}
+
+
+def shared_order(mesh,polygons):
+    """One NativeContactOrder per collision-map file in a process (2026-12-31, all standard Hunt maps). The order depends on
+    the file only, and building it takes about 1 s on most maps but 10 s on MaximoCenter. The lip skill builds a second engine
+    on the same file the first time it is used, in the middle of a round, where the real-time game cannot wait that long:
+    it now gets the order the map's own engine built before the round."""
+    path=getattr(mesh,'path',None)
+    if path is None:return NativeContactOrder(mesh,polygons)
+    key=(str(path),mesh.info.get('mesh_sha256'),len(polygons))
+    if key not in _SHARED:_SHARED[key]=NativeContactOrder(mesh,polygons)
+    return _SHARED[key]

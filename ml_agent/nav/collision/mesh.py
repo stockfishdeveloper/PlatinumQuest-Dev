@@ -60,7 +60,7 @@ def convert_snapshot(raw, output, metadata=None):
         raise ValueError('Engine completion counts disagree')
     mats, triangles, normals, material_ids, object_ids, surface_keys = [], [], [], [], [], []
     planes, boundary_edges = [], []
-    seen, duplicate, degenerate = set(), 0, 0
+    seen, duplicate, degenerate, nonplanar = set(), 0, 0, 0
     for p in polygons:
         v = np.asarray(p['vertices'], dtype=np.float64)
         n = np.asarray(p['normal'], dtype=np.float64)
@@ -77,8 +77,13 @@ def convert_snapshot(raw, output, metadata=None):
         if np.linalg.norm(n) < 1e-8:
             raise ValueError('Zero collision normal')
         n /= np.linalg.norm(n)
-        if np.max(np.abs(v @ n + float(p['plane_d']) / np.linalg.norm(p['normal']))) > 0.01:
-            raise ValueError('Nonplanar exported polygon')
+        off = np.max(np.abs(v @ n + float(p['plane_d']) / np.linalg.norm(p['normal'])))
+        bent = off > 0.01
+        if bent:
+            # 2027-01-01 (Requisite: 8 of 138 polygons of one ice slick shape lie 0.045 u off their stated plane): up to 0.1 u the
+            # polygon is kept, each triangle of its fan with its own plane; anything larger is still an error
+            if off > 0.1: raise ValueError('Nonplanar exported polygon')
+            nonplanar += 1
         mat = dict(name=p['material'], friction=p['friction'], restitution=p['restitution'],
                    force=p['force'], resolved=p['properties_resolved'])
         if mat not in mats:
@@ -96,12 +101,15 @@ def convert_snapshot(raw, output, metadata=None):
                 edges = [j == len(v)-2, True, j == 1]
             else:
                 edges = [j == 1, True, j == len(v)-2]
+            tn, td = n, float(p['plane_d']) / np.linalg.norm(p['normal'])
+            if bent and np.linalg.norm(cross) >= 1e-9:
+                tn = np.cross(t[1]-t[0], t[2]-t[0]); tn /= np.linalg.norm(tn); td = -float(tn @ t[0]); edges = [True, True, True]
             triangles.append(t)
-            normals.append(n.copy())
+            normals.append(tn.copy())
             material_ids.append(mi)
             object_ids.append(p['object_id'])
             surface_keys.append(p['surface_key'])
-            planes.append(list(p['normal'])+[p['plane_d']])
+            planes.append(list(tn)+[td] if bent else list(p['normal'])+[p['plane_d']])
             boundary_edges.append(edges)
     if not triangles:
         raise ValueError('No collision triangles')
@@ -120,7 +128,7 @@ def convert_snapshot(raw, output, metadata=None):
                 raw_snapshot_sha256=hashlib.sha256(raw.read_bytes()).hexdigest(),
                 mesh_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
                 raw_polygons=len(polygons), duplicate_polygons_removed=duplicate,
-                degenerate_fan_triangles_retained=degenerate, triangles=len(triangles),
+                degenerate_fan_triangles_retained=degenerate, nonplanar_polygons_retained=nonplanar, triangles=len(triangles),
                 objects=objects, materials=mats, **(metadata or {}))
     atomic_json(output.with_suffix('.json'), info)
     return info
